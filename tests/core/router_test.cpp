@@ -21,7 +21,7 @@ Route make_route(
         .prefix = std::move(prefix),
         .methods = std::move(methods),
         .strip_prefix = std::move(strip_prefix),
-        .upstream = {.host = "127.0.0.1", .port = 9000},
+        .upstreams = {{.host = "127.0.0.1", .port = 9000}},
     };
 }
 
