@@ -13,7 +13,7 @@ endif()
 add_compile_options(-Wall -Wextra -Wpedantic)
 
 find_package(fmt CONFIG REQUIRED)
-find_package(Boost CONFIG REQUIRED COMPONENTS asio beast)
+find_package(Boost CONFIG REQUIRED COMPONENTS asio beast uuid)
 find_package(GTest CONFIG REQUIRED)
 find_package(yaml-cpp CONFIG REQUIRED)
 
@@ -21,6 +21,7 @@ add_library(gateway_core STATIC
     src/core/router.cpp
     src/core/address.cpp
     src/core/config_validator.cpp
+    src/core/headers.cpp
 )
 
 target_include_directories(gateway_core PUBLIC src)
@@ -37,9 +38,10 @@ add_executable(gateway
     src/main.cpp
     src/net/http_server.cpp
     src/net/upstream_client.cpp
+    src/net/proxy_headers.cpp
 )
 target_compile_definitions(gateway PRIVATE BOOST_ASIO_NO_DEPRECATED)
-target_link_libraries(gateway PRIVATE gateway_core gateway_config fmt::fmt Boost::asio Boost::beast)
+target_link_libraries(gateway PRIVATE gateway_core gateway_config fmt::fmt Boost::asio Boost::beast Boost::uuid)
 
 enable_testing()
 
@@ -47,6 +49,7 @@ add_executable(core_tests
     tests/core/router_test.cpp
     tests/core/address_test.cpp
     tests/core/config_validator_test.cpp
+    tests/core/headers_test.cpp
 )
 
 target_link_libraries(core_tests PRIVATE gateway_core GTest::gtest_main)

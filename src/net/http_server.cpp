@@ -12,6 +12,8 @@
 #include <string>
 #include <string_view>
 
+#include "net/proxy_headers.hpp"
+
 namespace gateway::net {
 
 namespace asio = boost::asio;
@@ -20,8 +22,6 @@ namespace http = beast::http;
 using tcp = asio::ip::tcp;
 
 namespace {
-
-constexpr std::string_view kServerName = "course_work_gateway";
 
 using Request = http::request<http::string_body>;
 using Response = http::response<http::string_body>;
@@ -42,7 +42,6 @@ void log_exception(std::exception_ptr error) {
 
 Response make_error_response(http::status status, unsigned version, std::string_view text) {
     Response res{status, version};
-    res.set(http::field::server, kServerName);
     res.set(http::field::content_type, "text/plain; charset=utf-8");
     res.body() = std::string(text) + "\n";
     res.prepare_payload();
@@ -73,18 +72,25 @@ asio::awaitable<Response> proxy_request(
     const core::Route &route,
     std::string upstream_target,
     Request req,
-    const std::string &client
+    const std::string &client,
+    const std::string &request_id
 ) {
     const unsigned version = req.version();
+    const bool head_request = req.method() == http::verb::head;
 
     // now we get the first one, in the future it will be modified,
     // when we will imlement balancing
     const core::Upstream &upstream = route.upstreams.front();
 
+    prepare_upstream_request(req, client, request_id);
     req.target(upstream_target);
 
     try {
-        co_return co_await upstream_client.forward(upstream, std::move(req));
+        Response res = co_await upstream_client.forward(upstream, std::move(req));
+
+        prepare_client_response(res, head_request, route.strip_prefix, upstream);
+
+        co_return res;
     } catch (const boost::system::system_error &e) {
         fmt::print("[{}] upstream {} error: {}\n", client, upstream.address(), e.code().message());
     }
@@ -122,6 +128,7 @@ asio::awaitable<void> run_session(
         const unsigned version = req.version();
         const std::string method = req.method_string();
         const std::string target = req.target();
+        const std::string request_id = take_request_id(req);
 
         const core::RouteResult route_result = router.match(make_request_info(req, client));
         Response res;
@@ -151,19 +158,22 @@ asio::awaitable<void> run_session(
                 *route_result.route,
                 route_result.upstream_target,
                 std::move(req),
-                client
+                client,
+                request_id
             );
             break;
         }
 
+        res.set("X-Request-Id", request_id);
         res.keep_alive(keep_alive);
         fmt::print(
-            "[{}] {} {} -> {} {}\n",
+            "[{}] {} {} -> {} {} id={}\n",
             client,
             method,
             target,
             route_result.route ? route_result.route->name : "-",
-            res.result_int()
+            res.result_int(),
+            request_id
         );
 
         auto [write_ec, written] = co_await http::async_write(stream, res, use_tuple);

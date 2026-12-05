@@ -6,6 +6,7 @@
         "fmt",
         "boost-asio",
         "boost-beast",
+        "boost-uuid",
         "gtest",
         "yaml-cpp"
     ],
