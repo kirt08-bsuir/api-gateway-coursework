@@ -1,0 +1,116 @@
+#include <gtest/gtest.h>
+
+#include <filesystem>
+#include <fstream>
+#include <string>
+#include <vector>
+
+#include "config/yaml_loader.hpp"
+
+namespace gateway::config {
+
+namespace {
+
+std::string write_temp_config(const std::string &yaml) {
+    const std::string test_name = ::testing::UnitTest::GetInstance()->current_test_info()->name();
+    const std::filesystem::path path =
+        std::filesystem::temp_directory_path() / ("gateway_" + test_name + ".yaml");
+
+    std::ofstream(path) << yaml;
+
+    return path.string();
+}
+
+std::string load_error(const std::string &yaml) {
+    try {
+        load_config_file(write_temp_config(yaml));
+    } catch (const ConfigError &e) {
+        return e.what();
+    }
+    return "";
+}
+
+TEST(YamlLoaderTest, LoadsRoutes) {
+    const core::Config config = load_config_file(write_temp_config(R"(
+server:
+  listen: 127.0.0.1:8080
+routes:
+  - name: users
+    match:
+      prefix: /api/users
+      methods: [GET, POST]
+    strip_prefix: /api
+    upstreams:
+      - http://users-service:9000
+)"));
+    EXPECT_EQ(config.server.listen.host, "127.0.0.1");
+    EXPECT_EQ(config.server.listen.port, 8080);
+
+    ASSERT_EQ(config.routes.size(), 1);
+    const core::Route &route = config.routes[0];
+    EXPECT_EQ(route.name, "users");
+    EXPECT_EQ(route.prefix, "/api/users");
+    EXPECT_EQ(route.methods, (std::vector<std::string>{"GET", "POST"}));
+    EXPECT_EQ(route.strip_prefix, "/api");
+    ASSERT_EQ(route.upstreams.size(), 1);
+    EXPECT_EQ(route.upstreams[0].host, "users-service");
+    EXPECT_EQ(route.upstreams[0].port, 9000);
+}
+
+TEST(YamlLoaderTest, UsesServerDefaults) {
+    const core::Config config = load_config_file(write_temp_config(R"(
+routes:
+  - name: users
+    match: {prefix: /api/users}
+    upstreams: [http://users-service:9000]
+)"));
+
+    EXPECT_EQ(config.server.listen.host, "0.0.0.0");
+    EXPECT_EQ(config.server.listen.port, 8000);
+    EXPECT_TRUE(config.routes[0].methods.empty());
+}
+
+TEST(YamlLoaderTest, ReportsUnknownKeyWithLine) {
+    const std::string error = load_error(R"(
+routes:
+  - name: users
+    match: {prefix: /api/users}
+    strip_prefx: /api
+    upstreams: [http://users-service:9000]
+)");
+
+    EXPECT_NE(error.find("line 5"), std::string::npos) << error;
+    EXPECT_NE(error.find("routes[0].strip_prefx: unknown key"), std::string::npos) << error;
+}
+
+TEST(YamlLoaderTest, ReportsMissingRequiredKey) {
+    const std::string error = load_error(R"(
+routes:
+  - name: users
+    upstreams: [http://users-service:9000]
+)");
+
+    EXPECT_NE(error.find("routes[0].match: required key is missing"), std::string::npos) << error;
+}
+
+TEST(YamlLoaderTest, ReportsBadUpstreamUrl) {
+    const std::string error = load_error(R"(
+routes:
+  - name: users
+    match: {prefix: /api/users}
+    upstreams: [users-service]
+)");
+
+    EXPECT_NE(error.find("routes[0].upstreams[0]: expected http://host:port"), std::string::npos)
+        << error;
+}
+
+TEST(YamlLoaderTest, ReportsYamlSyntaxError) { EXPECT_FALSE(load_error("routes: [").empty()); }
+
+TEST(YamlLoaderTest, ReportsMissingFile) {
+    EXPECT_THROW(load_config_file("/nonexistent/gateway.yaml"), ConfigError);
+}
+
+} // namespace
+
+} // namespace gateway::config

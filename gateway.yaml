@@ -1,0 +1,19 @@
+server:
+    listen: 0.0.0.0:8000
+
+routes:
+    - name: fastapi
+      match:
+        prefix: /api/fastapi
+        methods: [GET]
+      strip_prefix: /api/fastapi
+      upstreams:
+        - http://127.0.0.1:9000/
+
+    - name: fastapi-echo
+      match:
+        prefix: /api/fastapi/echo
+        methods: [POST]
+      strip_prefix: /api/fastapi
+      upstreams:
+        - http://127.0.0.1:9000
