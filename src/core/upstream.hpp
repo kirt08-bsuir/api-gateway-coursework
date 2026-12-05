@@ -4,6 +4,7 @@
 #include <string>
 
 namespace gateway::core {
+
 // struct with information how to connect to upstream
 struct Upstream {
     std::string host;
@@ -11,4 +12,5 @@ struct Upstream {
 
     std::string address() const { return host + ":" + std::to_string(port); }
 };
+
 } // namespace gateway::core

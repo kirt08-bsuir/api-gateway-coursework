@@ -18,6 +18,8 @@ find_package(GTest CONFIG REQUIRED)
 
 add_library(gateway_core STATIC
     src/core/router.cpp
+    src/core/address.cpp
+    src/core/config_validator.cpp
 )
 
 target_include_directories(gateway_core PUBLIC src)
@@ -34,6 +36,8 @@ enable_testing()
 
 add_executable(core_tests
     tests/core/router_test.cpp
+    tests/core/address_test.cpp
+    tests/core/config_validator_test.cpp
 )
 
 target_link_libraries(core_tests PRIVATE gateway_core GTest::gtest_main)
