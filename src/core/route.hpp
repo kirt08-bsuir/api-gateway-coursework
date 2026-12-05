@@ -17,7 +17,7 @@ struct Route {
     std::vector<std::string> methods; // allowed methods
     std::string strip_prefix; // what we should cut from original prefix before sending to upstream
 
-    Upstream upstream; // here will be list, when we will implement round-robin
+    std::vector<Upstream> upstreams; // here will be list, when we will implement round-robin
 
     // Empty list (methods) - all methods are allowed
     bool allows_method(std::string_view method) const {

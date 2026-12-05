@@ -15,12 +15,23 @@ add_compile_options(-Wall -Wextra -Wpedantic)
 find_package(fmt CONFIG REQUIRED)
 find_package(Boost CONFIG REQUIRED COMPONENTS asio beast)
 find_package(GTest CONFIG REQUIRED)
+find_package(yaml-cpp CONFIG REQUIRED)
 
 add_library(gateway_core STATIC
     src/core/router.cpp
+    src/core/address.cpp
+    src/core/config_validator.cpp
 )
 
 target_include_directories(gateway_core PUBLIC src)
+
+add_library(gateway_config STATIC
+    src/config/yaml_loader.cpp
+)
+target_link_libraries(gateway_config
+    PUBLIC gateway_core
+    PRIVATE yaml-cpp::yaml-cpp
+)
 
 add_executable(gateway 
     src/main.cpp
@@ -28,15 +39,25 @@ add_executable(gateway
     src/net/upstream_client.cpp
 )
 target_compile_definitions(gateway PRIVATE BOOST_ASIO_NO_DEPRECATED)
-target_link_libraries(gateway PRIVATE gateway_core fmt::fmt Boost::asio Boost::beast)
+target_link_libraries(gateway PRIVATE gateway_core gateway_config fmt::fmt Boost::asio Boost::beast)
 
 enable_testing()
 
 add_executable(core_tests
     tests/core/router_test.cpp
+    tests/core/address_test.cpp
+    tests/core/config_validator_test.cpp
 )
 
 target_link_libraries(core_tests PRIVATE gateway_core GTest::gtest_main)
 
 include(GoogleTest)
 gtest_discover_tests(core_tests)
+
+add_executable(config_tests
+    tests/config/yaml_loader_test.cpp
+)
+
+target_link_libraries(config_tests PRIVATE gateway_config GTest::gtest_main)
+
+gtest_discover_tests(config_tests)

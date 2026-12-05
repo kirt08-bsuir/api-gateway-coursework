@@ -76,17 +76,17 @@ asio::awaitable<Response> proxy_request(
     const std::string &client
 ) {
     const unsigned version = req.version();
+
+    // now we get the first one, in the future it will be modified,
+    // when we will imlement balancing
+    const core::Upstream &upstream = route.upstreams.front();
+
     req.target(upstream_target);
 
     try {
-        co_return co_await upstream_client.forward(route.upstream, std::move(req));
+        co_return co_await upstream_client.forward(upstream, std::move(req));
     } catch (const boost::system::system_error &e) {
-        fmt::print(
-            "[{}] upstream {} error: {}\n",
-            client,
-            route.upstream.address(),
-            e.code().message()
-        );
+        fmt::print("[{}] upstream {} error: {}\n", client, upstream.address(), e.code().message());
     }
 
     co_return make_error_response(http::status::bad_gateway, version, "502 Bad Gateway");

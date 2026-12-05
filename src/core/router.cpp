@@ -7,8 +7,6 @@
 
 namespace gateway::core {
 
-namespace {
-
 bool path_has_prefix(std::string_view path, std::string_view prefix) {
     if (prefix == "/") {
         return true;
@@ -23,6 +21,8 @@ bool path_has_prefix(std::string_view path, std::string_view prefix) {
     // path: /user/settings, prefix: /user -> correct
     return path.size() == prefix.size() || path[prefix.size()] == '/';
 }
+
+namespace {
 
 std::string build_upstream_target(const Route &route, const RequestInfo &request) {
     std::string path = request.path;
