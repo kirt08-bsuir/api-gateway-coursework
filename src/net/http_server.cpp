@@ -6,13 +6,20 @@
 #include <boost/asio/use_awaitable.hpp>
 #include <boost/beast/core.hpp>
 #include <boost/beast/http.hpp>
+#include <cstddef>
+#include <cstdint>
 #include <exception>
 #include <fmt/format.h>
 #include <fmt/ranges.h>
+#include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 
+#include "core/config.hpp"
+#include "core/router.hpp"
 #include "net/proxy_headers.hpp"
+#include "net/upstream_client.hpp"
 
 namespace gateway::net {
 
@@ -26,7 +33,32 @@ namespace {
 using Request = http::request<http::string_body>;
 using Response = http::response<http::string_body>;
 
+using RequestParser = http::request_parser<http::string_body>;
+
 constexpr auto use_tuple = asio::as_tuple(asio::use_awaitable);
+
+constexpr std::size_t first_read_size = 4096;
+
+class ConnectionSlot {
+public:
+    explicit ConnectionSlot(std::size_t &active) : active_(&active) { ++*active_; }
+
+    ConnectionSlot(ConnectionSlot &&other) noexcept
+        : active_(std::exchange(other.active_, nullptr)) {}
+
+    ConnectionSlot(const ConnectionSlot &) = delete;
+    ConnectionSlot &operator=(const ConnectionSlot &) = delete;
+    ConnectionSlot &operator=(ConnectionSlot &&) = delete;
+
+    ~ConnectionSlot() {
+        if (active_ != nullptr) {
+            --*active_;
+        }
+    }
+
+private:
+    std::size_t *active_;
+};
 
 void log_exception(std::exception_ptr error) {
     if (!error)
@@ -67,6 +99,89 @@ core::RequestInfo make_request_info(const Request &request, const std::string &c
     };
 }
 
+Response make_routing_error(const core::RouteResult &route_result, unsigned version) {
+    if (route_result.status == core::MatchStatus::NotFound) {
+        return make_error_response(http::status::not_found, version, "404 Not Found");
+    }
+
+    Response res =
+        make_error_response(http::status::method_not_allowed, version, "405 Method Not Allowed");
+    res.set(http::field::allow, fmt::format("{}", fmt::join(route_result.route->methods, ", ")));
+
+    return res;
+}
+
+// if connection closed returns `nullopt` else return http status code
+std::optional<http::status> status_for_read_error(const beast::error_code &ec) {
+    if (ec == http::error::header_limit) {
+        return http::status::request_header_fields_too_large; // 431
+    }
+    if (ec == http::error::body_limit) {
+        return http::status::payload_too_large; // 413
+    }
+
+    // connection closed
+    if (ec == http::error::end_of_stream || ec == http::error::partial_message) {
+        return std::nullopt;
+    }
+
+    // All HTTP parser errors share the same category, so we check it once
+    // instead of listing every single error (bad_method, bad_version, etc.).
+    if (ec.category() == http::make_error_code(http::error::bad_method).category()) {
+        return http::status::bad_request; // 400
+    }
+
+    // socket's errors, connection already closed
+    return std::nullopt;
+}
+
+// Sends an error response when reading the client request fails.
+// `partial` contains only the part of the request we managed to read before the error
+// (for example, headers might be parsed, so we can still extract X-Request-Id).
+asio::awaitable<void> reject_request(
+    beast::tcp_stream &stream,
+    const beast::error_code &read_ec,
+    const Request &partial,
+    const std::string &client,
+    const core::ServerConfig &settings
+) {
+    if (read_ec == beast::error::timeout) {
+        fmt::print("[{}] request read timeout -> 408, connection closed\n", client);
+        co_return;
+    }
+
+    const std::optional<http::status> status = status_for_read_error(read_ec);
+    if (!status) {
+        fmt::print("[{}] client left: {}\n", client, read_ec.message());
+        co_return;
+    }
+
+    const std::string request_id = take_request_id(partial);
+
+    Response res = make_error_response(
+        *status,
+        11, // HTTP 1.1
+        fmt::format("{} {}", static_cast<unsigned>(*status), http::obsolete_reason(*status))
+    );
+    res.set("X-Request-Id", request_id);
+    res.keep_alive(false);
+
+    fmt::print(
+        "[{}] bad request: {} -> {} id={}\n",
+        client,
+        read_ec.message(),
+        res.result_int(),
+        request_id
+    );
+
+    stream.expires_after(settings.write_timeout);
+    co_await http::async_write(stream, res, use_tuple);
+}
+
+bool expects_continue(const Request &header) {
+    return header.version() >= 11 && beast::iequals(header[http::field::expect], "100-continue");
+}
+
 asio::awaitable<Response> proxy_request(
     UpstreamClient &upstream_client,
     const core::Route &route,
@@ -100,8 +215,10 @@ asio::awaitable<Response> proxy_request(
 
 asio::awaitable<void> run_session(
     beast::tcp_stream stream,
+    [[maybe_unused]] ConnectionSlot slot,
     UpstreamClient &upstream_client,
-    const core::Router &router
+    const core::Router &router,
+    const core::ServerConfig &settings
 ) {
     beast::error_code ec;
 
@@ -112,56 +229,82 @@ asio::awaitable<void> run_session(
     beast::flat_buffer buffer;
 
     for (;;) {
-        Request req;
+        if (buffer.size() == 0) {
+            stream.expires_after(settings.idle_timeout);
 
-        auto [read_ec, read_bytes] = co_await http::async_read(stream, buffer, req, use_tuple);
+            auto [idle_ec, recieved] =
+                co_await stream.async_read_some(buffer.prepare(first_read_size), use_tuple);
 
-        if (read_ec == http::error::end_of_stream)
-            break;
-        if (read_ec) { // invalid HTTP request
-            fmt::print("[{}] read error: {}\n", client, read_ec.message());
+            // client close the connection or don't send anything more then `idle_timeout`
+            if (idle_ec) {
+                break;
+            }
+
+            buffer.commit(recieved);
+        }
+
+        RequestParser parser;
+        parser.header_limit(static_cast<std::uint32_t>(settings.max_header_bytes));
+        parser.body_limit(settings.max_body_bytes);
+
+        stream.expires_after(settings.header_read_timeout);
+
+        auto [header_ec, header_bytes] =
+            co_await http::async_read_header(stream, buffer, parser, use_tuple);
+
+        if (header_ec) {
+            co_await reject_request(stream, header_ec, parser.get(), client, settings);
             break;
         }
 
-        // remember everything from request, before send new one to our upstream
-        const bool keep_alive = req.keep_alive();
-        const unsigned version = req.version();
-        const std::string method = req.method_string();
-        const std::string target = req.target();
-        const std::string request_id = take_request_id(req);
+        const Request &header = parser.get();
+        bool keep_alive = header.keep_alive();
+        const unsigned version = header.version();
+        const std::string method = header.method_string();
+        const std::string target = header.target();
+        const std::string request_id = take_request_id(header);
 
-        const core::RouteResult route_result = router.match(make_request_info(req, client));
+        // make a decision based only on headers
+        const core::RouteResult route_result = router.match(make_request_info(header, client));
+
         Response res;
 
-        switch (route_result.status) {
-        case core::MatchStatus::NotFound:
-            res = make_error_response(http::status::not_found, version, "404 Not Found");
-            break;
+        if (route_result.status != core::MatchStatus::Matched) {
+            res = make_routing_error(route_result, version);
 
-        case core::MatchStatus::MethodNotAllowed:
-            res = make_error_response(
-                http::status::method_not_allowed,
-                version,
-                "405 Method Not Allowed"
-            );
+            // is_done() = false, if request had a payload and it is inside parser (already read and
+            // ready to be used)
+            if (!parser.is_done()) {
+                keep_alive = false;
+            }
+        } else {
+            if (expects_continue(header) && !parser.is_done()) {
+                http::response<http::empty_body> continue_res{http::status::continue_, version};
+                stream.expires_after(settings.write_timeout);
+                auto [continue_ec, continue_bytes] =
+                    co_await http::async_write(stream, continue_res, use_tuple);
+                if (continue_ec) {
+                    break;
+                }
+            }
 
-            // RFC 9110: A 405 response MUST include an Allow header listing the supported methods.
-            res.set(
-                http::field::allow,
-                fmt::format("{}", fmt::join(route_result.route->methods, ", "))
-            );
-            break;
+            stream.expires_after(settings.body_read_timeout);
 
-        case core::MatchStatus::Matched:
+            auto [body_ec, body_bytes] =
+                co_await http::async_read(stream, buffer, parser, use_tuple);
+            if (body_ec) {
+                co_await reject_request(stream, body_ec, parser.get(), client, settings);
+                break;
+            }
+
             res = co_await proxy_request(
                 upstream_client,
                 *route_result.route,
                 route_result.upstream_target,
-                std::move(req),
+                parser.release(),
                 client,
                 request_id
             );
-            break;
         }
 
         res.set("X-Request-Id", request_id);
@@ -175,6 +318,8 @@ asio::awaitable<void> run_session(
             res.result_int(),
             request_id
         );
+
+        stream.expires_after(settings.write_timeout);
 
         auto [write_ec, written] = co_await http::async_write(stream, res, use_tuple);
         if (write_ec) {
@@ -195,10 +340,12 @@ asio::awaitable<void> run_session(
 HttpServer::HttpServer(
     asio::io_context &ioc,
     const tcp::endpoint &endpoint,
+    const core::ServerConfig &settings,
     UpstreamClient &upstream_client,
     const core::Router &router
 )
-    : acceptor_(ioc, endpoint), upstream_client_(upstream_client), router_(router) {}
+    : acceptor_(ioc, endpoint), settings_(settings), upstream_client_(upstream_client),
+      router_(router) {}
 
 void HttpServer::start() {
     fmt::print(
@@ -222,11 +369,24 @@ asio::awaitable<void> HttpServer::accept_loop() {
             continue;
         }
 
+        if (active_connections_ >= settings_.max_connections) {
+            fmt::print(stderr, "connection limit {} reached, closing\n", settings_.max_connections);
+            beast::error_code ignored;
+            socket.close(ignored);
+            continue;
+        }
+
         // for each connection we create a new coroutine-session
         // beast::tcp_stream wraps a basic socket and adds timeout support.
         asio::co_spawn(
             acceptor_.get_executor(),
-            run_session(beast::tcp_stream(std::move(socket)), upstream_client_, router_),
+            run_session(
+                beast::tcp_stream(std::move(socket)),
+                ConnectionSlot(active_connections_),
+                upstream_client_,
+                router_,
+                settings_
+            ),
             log_exception
         );
 
