@@ -22,6 +22,9 @@ add_library(gateway_core STATIC
     src/core/address.cpp
     src/core/config_validator.cpp
     src/core/headers.cpp
+    src/core/rate_limiting/algorithms/token_bucket.cpp
+    src/core/rate_limiting/algorithm_factory.cpp
+    src/core/rate_limiting/rate_limiter.cpp
 )
 
 target_include_directories(gateway_core PUBLIC src)
@@ -50,6 +53,8 @@ add_executable(core_tests
     tests/core/address_test.cpp
     tests/core/config_validator_test.cpp
     tests/core/headers_test.cpp
+    tests/core/token_bucket_test.cpp
+    tests/core/rate_limiter_test.cpp
 )
 
 target_link_libraries(core_tests PRIVATE gateway_core GTest::gtest_main)
