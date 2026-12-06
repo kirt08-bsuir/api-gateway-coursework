@@ -49,7 +49,11 @@ void validate_server(const ServerConfig &server, std::vector<std::string> &error
     );
 
     using std::chrono::milliseconds;
-    require(server.idle_timeout > milliseconds::zero(), "idle_timeout", "must be greater than 0");
+    require(
+        server.idle_timeout > milliseconds::zero(),
+        "idle_timeout_ms",
+        "must be greater than 0"
+    );
     require(
         server.header_read_timeout > milliseconds::zero(),
         "header_read_timeout_ms",
