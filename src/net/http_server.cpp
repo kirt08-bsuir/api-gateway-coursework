@@ -182,6 +182,18 @@ bool expects_continue(const Request &header) {
     return header.version() >= 11 && beast::iequals(header[http::field::expect], "100-continue");
 }
 
+http::status status_for_upstream_error(const UpstreamError &error) {
+    if (error.stage() == UpstreamStage::Exchange && error.timed_out()) {
+        return http::status::gateway_timeout; // 504
+    }
+
+    return http::status::bad_gateway; // 502
+}
+
+std::string_view stage_name(UpstreamStage stage) {
+    return stage == UpstreamStage::Connect ? "connect" : "exchange";
+}
+
 asio::awaitable<Response> proxy_request(
     UpstreamClient &upstream_client,
     const core::Route &route,
@@ -200,17 +212,30 @@ asio::awaitable<Response> proxy_request(
     prepare_upstream_request(req, client, request_id);
     req.target(upstream_target);
 
+    http::status status = http::status::bad_gateway;
     try {
-        Response res = co_await upstream_client.forward(upstream, std::move(req));
+        Response res = co_await upstream_client.forward(upstream, route.timeouts, std::move(req));
 
         prepare_client_response(res, head_request, route.strip_prefix, upstream);
 
         co_return res;
-    } catch (const boost::system::system_error &e) {
-        fmt::print("[{}] upstream {} error: {}\n", client, upstream.address(), e.code().message());
+    } catch (const UpstreamError &e) {
+        status = status_for_upstream_error(e);
+        fmt::print(
+            "[{}] upstream {} {} error: {} -> {}\n",
+            client,
+            upstream.address(),
+            stage_name(e.stage()),
+            e.code().message(),
+            static_cast<unsigned>(status)
+        );
     }
 
-    co_return make_error_response(http::status::bad_gateway, version, "502 Bad Gateway");
+    co_return make_error_response(
+        status,
+        version,
+        fmt::format("{} {}", static_cast<unsigned>(status), http::obsolete_reason(status))
+    );
 }
 
 asio::awaitable<void> run_session(
