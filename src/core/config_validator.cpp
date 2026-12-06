@@ -40,8 +40,8 @@ void validate_route(
                                   ? std::format("routes[{}]", index)
                                   : std::format("routes[{}] ({})", index, route.name);
 
-    const auto error = [&](const std::string &message) {
-        errors.push_back(where + ": " + message);
+    const auto error = [&](std::string_view message) {
+        errors.push_back(std::format("{}: {}", where, message));
     };
 
     if (route.name.empty()) {
