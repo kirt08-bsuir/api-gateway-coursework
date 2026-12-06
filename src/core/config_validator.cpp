@@ -49,7 +49,11 @@ void validate_server(const ServerConfig &server, std::vector<std::string> &error
     );
 
     using std::chrono::milliseconds;
-    require(server.idle_timeout > milliseconds::zero(), "idle_timeout", "must be greater than 0");
+    require(
+        server.idle_timeout > milliseconds::zero(),
+        "idle_timeout_ms",
+        "must be greater than 0"
+    );
     require(
         server.header_read_timeout > milliseconds::zero(),
         "header_read_timeout_ms",
@@ -119,6 +123,13 @@ void validate_route(
                 method
             ));
         }
+    }
+
+    if (route.timeouts.connect <= std::chrono::milliseconds::zero()) {
+        error("connect_timeout_ms must be greater than 0");
+    }
+    if (route.timeouts.response <= std::chrono::milliseconds::zero()) {
+        error("timeout_ms must be greater than 0");
     }
 
     if (route.upstreams.empty()) {

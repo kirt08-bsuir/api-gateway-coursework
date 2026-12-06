@@ -6,6 +6,7 @@
 #include <boost/asio/ip/tcp.hpp> // tcp::resolver
 
 // asio::this_coro::executor allow us to get event loop inside wich your couritine was started
+#include <boost/asio/as_tuple.hpp>
 #include <boost/asio/this_coro.hpp> // asio::this_coro::executor
 #include <boost/asio/use_awaitable.hpp>
 #include <boost/beast/core.hpp>
@@ -20,23 +21,37 @@ namespace http = beast::http;
 
 using tcp = asio::ip::tcp;
 
+namespace {
+
+constexpr auto use_tuple = asio::as_tuple(asio::use_awaitable);
+
+}
+
 asio::awaitable<HttpResponse> UpstreamClient::forward(
     const core::Upstream &upstream,
+    const core::UpstreamTimeouts &timeouts,
     HttpRequest request
 ) {
     auto executor = co_await asio::this_coro::executor;
 
     // here can be additional request to DNS
     tcp::resolver resolver(executor);
-    const auto endpoints = co_await resolver.async_resolve(
-        upstream.host,
-        std::to_string(upstream.port),
-        asio::use_awaitable
-    );
+    const auto [resolve_ec, endpoints] =
+        co_await resolver.async_resolve(upstream.host, std::to_string(upstream.port), use_tuple);
+
+    if (resolve_ec) {
+        throw UpstreamError(UpstreamStage::Connect, resolve_ec);
+    }
 
     // create tcp socket
     beast::tcp_stream stream(executor);
-    co_await stream.async_connect(endpoints, asio::use_awaitable);
+
+    stream.expires_after(timeouts.connect);
+    auto [connect_ec, connected_to] = co_await stream.async_connect(endpoints, use_tuple);
+
+    if (connect_ec) {
+        throw UpstreamError(UpstreamStage::Connect, connect_ec);
+    }
 
     // prepare request for sending
     // change Host into address of our service
@@ -47,7 +62,13 @@ asio::awaitable<HttpResponse> UpstreamClient::forward(
     // recalculate Content-Length header
     request.prepare_payload();
 
-    co_await http::async_write(stream, request, asio::use_awaitable);
+    stream.expires_after(timeouts.response);
+
+    auto [write_ec, written] = co_await http::async_write(stream, request, use_tuple);
+
+    if (write_ec) {
+        throw UpstreamError(UpstreamStage::Exchange, write_ec);
+    }
 
     // getting response
     beast::flat_buffer buffer;
@@ -56,13 +77,17 @@ asio::awaitable<HttpResponse> UpstreamClient::forward(
     if (request.method() == http::verb::head) {
         parser.skip(true);
     }
-    co_await http::async_read(stream, buffer, parser, asio::use_awaitable);
+
+    auto [read_ec, read] = co_await http::async_read(stream, buffer, parser, use_tuple);
+
+    if (read_ec) {
+        throw UpstreamError(UpstreamStage::Exchange, read_ec);
+    }
 
     beast::error_code ec;
     stream.socket().shutdown(tcp::socket::shutdown_both, ec);
 
     // release() - get done message from parser
-
     co_return parser.release();
 }
 

@@ -130,6 +130,27 @@ routes:
     EXPECT_EQ(config.server.max_header_bytes, core::ServerConfig{}.max_header_bytes);
 }
 
+TEST(YamlLoaderTest, LoadsRouteTimeouts) {
+    const core::Config config = load_config_file(write_temp_config(R"(
+routes:
+  - name: users
+    match: {prefix: /api/users}
+    upstreams: [http://users-service:9000]
+    timeout_ms: 3000
+    connect_timeout_ms: 500
+  - name: orders
+    match: {prefix: /api/orders}
+    upstreams: [http://orders-service:9000]
+)"));
+
+    EXPECT_EQ(config.routes[0].timeouts.response, std::chrono::milliseconds(3000));
+    EXPECT_EQ(config.routes[0].timeouts.connect, std::chrono::milliseconds(500));
+
+    // keys are optional: the second route gets the defaults
+    EXPECT_EQ(config.routes[1].timeouts.response, core::UpstreamTimeouts{}.response);
+    EXPECT_EQ(config.routes[1].timeouts.connect, core::UpstreamTimeouts{}.connect);
+}
+
 TEST(YamlLoaderTest, ReportsNegativeNumber) {
     const std::string error = load_error(R"(
 server:

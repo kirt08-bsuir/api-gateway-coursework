@@ -182,6 +182,18 @@ bool expects_continue(const Request &header) {
     return header.version() >= 11 && beast::iequals(header[http::field::expect], "100-continue");
 }
 
+http::status status_for_upstream_error(const UpstreamError &error) {
+    if (error.stage() == UpstreamStage::Exchange && error.timed_out()) {
+        return http::status::gateway_timeout; // 504
+    }
+
+    return http::status::bad_gateway; // 502
+}
+
+std::string_view stage_name(UpstreamStage stage) {
+    return stage == UpstreamStage::Connect ? "connect" : "exchange";
+}
+
 asio::awaitable<Response> proxy_request(
     UpstreamClient &upstream_client,
     const core::Route &route,
@@ -200,17 +212,30 @@ asio::awaitable<Response> proxy_request(
     prepare_upstream_request(req, client, request_id);
     req.target(upstream_target);
 
+    http::status status = http::status::bad_gateway;
     try {
-        Response res = co_await upstream_client.forward(upstream, std::move(req));
+        Response res = co_await upstream_client.forward(upstream, route.timeouts, std::move(req));
 
         prepare_client_response(res, head_request, route.strip_prefix, upstream);
 
         co_return res;
-    } catch (const boost::system::system_error &e) {
-        fmt::print("[{}] upstream {} error: {}\n", client, upstream.address(), e.code().message());
+    } catch (const UpstreamError &e) {
+        status = status_for_upstream_error(e);
+        fmt::print(
+            "[{}] upstream {} {} error: {} -> {}\n",
+            client,
+            upstream.address(),
+            stage_name(e.stage()),
+            e.code().message(),
+            static_cast<unsigned>(status)
+        );
     }
 
-    co_return make_error_response(http::status::bad_gateway, version, "502 Bad Gateway");
+    co_return make_error_response(
+        status,
+        version,
+        fmt::format("{} {}", static_cast<unsigned>(status), http::obsolete_reason(status))
+    );
 }
 
 asio::awaitable<void> run_session(
@@ -235,7 +260,7 @@ asio::awaitable<void> run_session(
             auto [idle_ec, recieved] =
                 co_await stream.async_read_some(buffer.prepare(first_read_size), use_tuple);
 
-            // client close the connection or don't send anything more then `idle_timeout`
+            // client closed the connection or sent nothing for longer than `idle_timeout`
             if (idle_ec) {
                 break;
             }
@@ -272,8 +297,8 @@ asio::awaitable<void> run_session(
         if (route_result.status != core::MatchStatus::Matched) {
             res = make_routing_error(route_result, version);
 
-            // is_done() = false, if request had a payload and it is inside parser (already read and
-            // ready to be used)
+            // is_done() == false: the request has a body that we have NOT read yet, it is still in
+            // the socket.
             if (!parser.is_done()) {
                 keep_alive = false;
             }

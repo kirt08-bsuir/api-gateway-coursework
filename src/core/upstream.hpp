@@ -1,5 +1,6 @@
 #pragma once
 
+#include <chrono>
 #include <cstdint>
 #include <string>
 
@@ -11,6 +12,11 @@ struct Upstream {
     std::uint16_t port = 80;
 
     std::string address() const { return host + ":" + std::to_string(port); }
+};
+
+struct UpstreamTimeouts {
+    std::chrono::milliseconds connect{2000};   // TCP connect(3-way handshake)
+    std::chrono::milliseconds response{30000}; // send the request + read the whole response
 };
 
 } // namespace gateway::core

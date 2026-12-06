@@ -174,7 +174,11 @@ core::Route parse_route(const YAML::Node &node, std::string_view path) {
     if (!node.IsMap()) {
         fail(node, path, "expected a mapping");
     }
-    check_keys(node, path, {"name", "match", "strip_prefix", "upstreams"});
+    check_keys(
+        node,
+        path,
+        {"name", "match", "strip_prefix", "upstreams", "timeout_ms", "connect_timeout_ms"}
+    );
 
     const std::string match_path = join_path(path, "match");
     const YAML::Node match = required_node(node, path, "match");
@@ -183,12 +187,20 @@ core::Route parse_route(const YAML::Node &node, std::string_view path) {
     }
     check_keys(match, match_path, {"prefix", "methods"});
 
+    const core::UpstreamTimeouts defaults{};
+
     return core::Route{
         .name = required_string(node, path, "name"),
         .prefix = required_string(match, match_path, "prefix"),
         .methods = optional_string_list(match, match_path, "methods"),
         .strip_prefix = optional_string(node, path, "strip_prefix"),
         .upstreams = parse_upstreams(node, path),
+        .timeouts =
+            {
+                .connect =
+                    optional_milliseconds(node, path, "connect_timeout_ms", defaults.connect),
+                .response = optional_milliseconds(node, path, "timeout_ms", defaults.response),
+            },
     };
 }
 
