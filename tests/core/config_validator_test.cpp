@@ -103,6 +103,17 @@ TEST(ConfigValidatorTest, RejectsTooSmallHeaderLimit) {
     EXPECT_TRUE(has_error(validate_config(config), "server.max_header_bytes"));
 }
 
+TEST(ConfigValidatorTest, RejectsZeroRouteTimeouts) {
+    Route route = valid_route("users", "/api/users");
+    route.timeouts.connect = std::chrono::milliseconds::zero();
+    route.timeouts.response = std::chrono::milliseconds::zero();
+
+    const std::vector<std::string> errors = validate_config(Config{.routes = {route}});
+
+    EXPECT_TRUE(has_error(errors, "routes[0] (users): connect_timeout_ms must be greater than 0"));
+    EXPECT_TRUE(has_error(errors, "routes[0] (users): timeout_ms must be greater than 0"));
+}
+
 } // namespace
 
 } // namespace gateway::core

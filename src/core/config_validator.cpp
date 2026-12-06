@@ -125,6 +125,13 @@ void validate_route(
         }
     }
 
+    if (route.timeouts.connect <= std::chrono::milliseconds::zero()) {
+        error("connect_timeout_ms must be greater than 0");
+    }
+    if (route.timeouts.response <= std::chrono::milliseconds::zero()) {
+        error("timeout_ms must be greater than 0");
+    }
+
     if (route.upstreams.empty()) {
         error("at least one upstream is required");
     } else if (route.upstreams.size() > 1) {
