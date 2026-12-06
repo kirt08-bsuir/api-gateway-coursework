@@ -235,7 +235,7 @@ asio::awaitable<void> run_session(
             auto [idle_ec, recieved] =
                 co_await stream.async_read_some(buffer.prepare(first_read_size), use_tuple);
 
-            // client close the connection or don't send anything more then `idle_timeout`
+            // client closed the connection or sent nothing for longer than `idle_timeout`
             if (idle_ec) {
                 break;
             }
@@ -272,8 +272,8 @@ asio::awaitable<void> run_session(
         if (route_result.status != core::MatchStatus::Matched) {
             res = make_routing_error(route_result, version);
 
-            // is_done() = false, if request had a payload and it is inside parser (already read and
-            // ready to be used)
+            // is_done() == false: the request has a body that we have NOT read yet, it is still in
+            // the socket.
             if (!parser.is_done()) {
                 keep_alive = false;
             }
