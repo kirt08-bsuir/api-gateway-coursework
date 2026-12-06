@@ -1,6 +1,7 @@
 #include "config/yaml_loader.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <cstddef>
 #include <format>
 #include <initializer_list>
@@ -114,6 +115,36 @@ std::vector<std::string> optional_string_list(
     return result;
 }
 
+std::size_t optional_size(
+    const YAML::Node &parent,
+    std::string_view parent_path,
+    std::string_view key,
+    std::size_t default_value
+) {
+    const YAML::Node node = parent[key];
+    if (!node.IsDefined() || node.IsNull()) {
+        return default_value;
+    }
+
+    std::size_t value = 0;
+    if (!YAML::convert<std::size_t>::decode(node, value)) {
+        fail(node, join_path(parent_path, key), "expected a non-negative integer");
+    }
+
+    return value;
+}
+
+std::chrono::milliseconds optional_milliseconds(
+    const YAML::Node &parent,
+    std::string_view parent_path,
+    std::string_view key,
+    std::chrono::milliseconds default_value
+) {
+    const std::size_t value =
+        optional_size(parent, parent_path, key, static_cast<std::size_t>(default_value.count()));
+    return std::chrono::milliseconds(value);
+}
+
 std::vector<core::Upstream> parse_upstreams(const YAML::Node &route, std::string_view route_path) {
     const std::string path = join_path(route_path, "upstreams");
     const YAML::Node list = required_node(route, route_path, "upstreams");
@@ -170,7 +201,20 @@ core::ServerConfig parse_server(const YAML::Node &node) {
     if (!node.IsMap()) {
         fail(node, "server", "expected a mapping");
     }
-    check_keys(node, "server", {"listen"});
+    check_keys(
+        node,
+        "server",
+        {
+            "listen",
+            "max_connections",
+            "max_header_bytes",
+            "max_body_bytes",
+            "idle_timeout_ms",
+            "header_read_timeout_ms",
+            "body_read_timeout_ms",
+            "write_timeout_ms",
+        }
+    );
 
     if (node["listen"].IsDefined()) {
         const std::string listen = required_string(node, "server", "listen");
@@ -184,6 +228,22 @@ core::ServerConfig parse_server(const YAML::Node &node) {
         }
         server.listen = *host_port;
     }
+
+    server.max_connections =
+        optional_size(node, "server", "max_connections", server.max_connections);
+    server.max_header_bytes =
+        optional_size(node, "server", "max_header_bytes", server.max_header_bytes);
+    server.max_body_bytes = optional_size(node, "server", "max_body_bytes", server.max_body_bytes);
+
+    server.idle_timeout =
+        optional_milliseconds(node, "server", "idle_timeout_ms", server.idle_timeout);
+    server.header_read_timeout =
+        optional_milliseconds(node, "server", "header_read_timeout_ms", server.header_read_timeout);
+    server.body_read_timeout =
+        optional_milliseconds(node, "server", "body_read_timeout_ms", server.body_read_timeout);
+    server.write_timeout =
+        optional_milliseconds(node, "server", "write_timeout_ms", server.write_timeout);
+
     return server;
 }
 

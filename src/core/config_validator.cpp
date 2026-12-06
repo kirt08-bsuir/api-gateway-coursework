@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cstddef>
 #include <format>
 #include <string>
@@ -27,6 +28,43 @@ constexpr std::array<std::string_view, 7> known_methods{
 
 bool is_valid_path_prefix(std::string_view prefix) {
     return prefix.starts_with('/') && (prefix == "/" || !prefix.ends_with('/'));
+}
+
+constexpr std::size_t min_headers_bytes = 1024;
+constexpr std::size_t max_headers_bytes = 1024 * 1024;
+
+void validate_server(const ServerConfig &server, std::vector<std::string> &errors) {
+    const auto require = [&](bool condition, std::string_view key, std::string_view rule) {
+        if (!condition) {
+            errors.push_back(std::format("server.{}: {}", key, rule));
+        }
+    };
+
+    require(server.max_connections > 0, "max_connections", "must be greater than 0");
+    require(
+        server.max_header_bytes >= min_headers_bytes &&
+            server.max_header_bytes <= max_headers_bytes,
+        "max_header_bytes",
+        "must be between 1024 and 1048576"
+    );
+
+    using std::chrono::milliseconds;
+    require(server.idle_timeout > milliseconds::zero(), "idle_timeout", "must be greater than 0");
+    require(
+        server.header_read_timeout > milliseconds::zero(),
+        "header_read_timeout_ms",
+        "must be greater than 0"
+    );
+    require(
+        server.body_read_timeout > milliseconds::zero(),
+        "body_read_timeout_ms",
+        "must be greater than 0"
+    );
+    require(
+        server.write_timeout > milliseconds::zero(),
+        "write_timeout_ms",
+        "must be greater than 0"
+    );
 }
 
 void validate_route(
@@ -94,6 +132,8 @@ void validate_route(
 
 std::vector<std::string> validate_config(const Config &config) {
     std::vector<std::string> errors;
+
+    validate_server(config.server, errors);
 
     if (config.routes.empty()) {
         errors.emplace_back("routes: at least one route is required");

@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 
+#include <chrono>
 #include <string>
 #include <utility>
 #include <vector>
@@ -82,6 +83,24 @@ TEST(ConfigValidatorTest, CollectsAllErrors) {
     route.methods = {"FETCH"};
 
     EXPECT_EQ(validate_config(Config{.routes = {route}}).size(), 3);
+}
+
+TEST(ConfigValidatorTest, RejectsZeroServerLimits) {
+    Config config{.routes = {valid_route("users", "/api/users")}};
+    config.server.max_connections = 0;
+    config.server.header_read_timeout = std::chrono::milliseconds::zero();
+
+    const std::vector<std::string> errors = validate_config(config);
+
+    EXPECT_TRUE(has_error(errors, "server.max_connections: must be greater than 0"));
+    EXPECT_TRUE(has_error(errors, "server.header_read_timeout_ms: must be greater than 0"));
+}
+
+TEST(ConfigValidatorTest, RejectsTooSmallHeaderLimit) {
+    Config config{.routes = {valid_route("users", "/api/users")}};
+    config.server.max_header_bytes = 100;
+
+    EXPECT_TRUE(has_error(validate_config(config), "server.max_header_bytes"));
 }
 
 } // namespace
