@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 
+#include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <string>
@@ -109,6 +110,40 @@ TEST(YamlLoaderTest, ReportsYamlSyntaxError) { EXPECT_FALSE(load_error("routes: 
 
 TEST(YamlLoaderTest, ReportsMissingFile) {
     EXPECT_THROW(load_config_file("/nonexistent/gateway.yaml"), ConfigError);
+}
+
+TEST(YamlLoaderTest, LoadsServerLimits) {
+    const core::Config config = load_config_file(write_temp_config(R"(
+server:
+  max_connections: 100
+  max_body_bytes: 1024
+  header_read_timeout_ms: 2500
+routes:
+  - name: users
+    match: {prefix: /api/users}
+    upstreams: [http://users-service:9000]
+)"));
+
+    EXPECT_EQ(config.server.max_connections, 100);
+    EXPECT_EQ(config.server.max_body_bytes, 1024);
+    EXPECT_EQ(config.server.header_read_timeout, std::chrono::milliseconds(2500));
+    EXPECT_EQ(config.server.max_header_bytes, core::ServerConfig{}.max_header_bytes);
+}
+
+TEST(YamlLoaderTest, ReportsNegativeNumber) {
+    const std::string error = load_error(R"(
+server:
+  max_connections: -1
+routes:
+  - name: users
+    match: {prefix: /api/users}
+    upstreams: [http://users-service:9000]
+)");
+
+    EXPECT_NE(
+        error.find("server.max_connections: expected a non-negative integer"),
+        std::string::npos
+    ) << error;
 }
 
 } // namespace

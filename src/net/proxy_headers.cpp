@@ -49,6 +49,10 @@ void prepare_upstream_request(
 
     remove_hop_by_hop(request);
 
+    // Remove Expect: 100-continue because the gateway already read the body
+    // Otherwise, the upstream might send a 100 Continue instead of the final response
+    request.erase(http::field::expect);
+
     request.set(http::field::x_forwarded_for, client_ip);
     request.set(http::field::x_forwarded_proto, "http");
 

@@ -58,7 +58,7 @@ int main(int argc, char *argv[]) {
     gateway::net::UpstreamClient upstream_client;
 
     const asio::ip::tcp::endpoint listen_endpoint{listen_address, config.server.listen.port};
-    gateway::net::HttpServer server(ioc, listen_endpoint, upstream_client, router);
+    gateway::net::HttpServer server(ioc, listen_endpoint, config.server, upstream_client, router);
     server.start();
 
     asio::signal_set signals(ioc, SIGINT, SIGTERM);
