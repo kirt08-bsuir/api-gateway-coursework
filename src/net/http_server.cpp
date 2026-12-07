@@ -90,7 +90,7 @@ Response make_error_response(http::status status, unsigned version, std::string_
 core::RequestInfo make_request_info(
     const Request &request,
     const std::string &client,
-    const std::string api_key_header
+    const std::string &api_key_header
 ) {
     const std::string_view target = request.target();
     const std::size_t question_mark_pos = target.find('?');

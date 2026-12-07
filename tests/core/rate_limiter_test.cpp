@@ -34,7 +34,7 @@ bool allowed(RateLimiter &limiter, const Route &route, const RequestInfo &reques
 
 TEST(RateLimiterTest, RouteWithoutLimitsIsNotChecked) {
     FakeClock clock;
-    RateLimiter limiter(RateLimitAlgorithmKind::TokenBucket, clock);
+    RateLimiter limiter(find_rate_limit_algorithm("token_bucket"), clock);
 
     EXPECT_FALSE(limiter.check(route_with({}), from("10.0.0.1")).has_value());
     EXPECT_EQ(limiter.bucket_count(), 0);
@@ -42,7 +42,7 @@ TEST(RateLimiterTest, RouteWithoutLimitsIsNotChecked) {
 
 TEST(RateLimiterTest, EachIpHasItsOwnBucket) {
     FakeClock clock;
-    RateLimiter limiter(RateLimitAlgorithmKind::TokenBucket, clock);
+    RateLimiter limiter(find_rate_limit_algorithm("token_bucket"), clock);
     const Route route = route_with({
         {.key = RateLimitKey::ClientIp, .params = {.rate = 1, .burst = 1}},
     });
@@ -54,7 +54,7 @@ TEST(RateLimiterTest, EachIpHasItsOwnBucket) {
 
 TEST(RateLimiterTest, GlobalBucketIsShared) {
     FakeClock clock;
-    RateLimiter limiter(RateLimitAlgorithmKind::TokenBucket, clock);
+    RateLimiter limiter(find_rate_limit_algorithm("token_bucket"), clock);
     const Route route = route_with({
         {.key = RateLimitKey::Global, .params = {.rate = 1, .burst = 1}},
     });
@@ -65,7 +65,7 @@ TEST(RateLimiterTest, GlobalBucketIsShared) {
 
 TEST(RateLimiterTest, ApiKeyWithoutHeaderFallsBackToIp) {
     FakeClock clock;
-    RateLimiter limiter(RateLimitAlgorithmKind::TokenBucket, clock);
+    RateLimiter limiter(find_rate_limit_algorithm("token_bucket"), clock);
     const Route route = route_with({
         {.key = RateLimitKey::ApiKey, .params = {.rate = 1, .burst = 1}},
     });
@@ -93,7 +93,7 @@ TEST(RateLimiterTest, BucketNamesDoNotCollide) {
 
 TEST(RateLimiterTest, DeniedRequestDoesNotSpendOtherLimits) {
     FakeClock clock;
-    RateLimiter limiter(RateLimitAlgorithmKind::TokenBucket, clock);
+    RateLimiter limiter(find_rate_limit_algorithm("token_bucket"), clock);
     const Route route = route_with({
         {.key = RateLimitKey::ClientIp, .params = {.rate = 1, .burst = 1}},
         {.key = RateLimitKey::Global, .params = {.rate = 1, .burst = 3}},
@@ -108,7 +108,7 @@ TEST(RateLimiterTest, DeniedRequestDoesNotSpendOtherLimits) {
 
 TEST(RateLimiterTest, ReportsMostRestrictiveLimit) {
     FakeClock clock;
-    RateLimiter limiter(RateLimitAlgorithmKind::TokenBucket, clock);
+    RateLimiter limiter(find_rate_limit_algorithm("token_bucket"), clock);
     const Route route = route_with({
         {.key = RateLimitKey::ClientIp, .params = {.rate = 1, .burst = 2}},
         {.key = RateLimitKey::Global, .params = {.rate = 0.5, .burst = 10}},
@@ -128,7 +128,7 @@ TEST(RateLimiterTest, ReportsMostRestrictiveLimit) {
 
 TEST(RateLimiterTest, BucketsRefillWithTime) {
     FakeClock clock;
-    RateLimiter limiter(RateLimitAlgorithmKind::TokenBucket, clock);
+    RateLimiter limiter(find_rate_limit_algorithm("token_bucket"), clock);
     const Route route = route_with({
         {.key = RateLimitKey::ClientIp, .params = {.rate = 1, .burst = 1}},
     });

@@ -10,6 +10,7 @@
 
 #include "core/clock.hpp"
 #include "core/rate_limiting/algorithm.hpp"
+#include "core/rate_limiting/algorithm_factory.hpp"
 #include "core/rate_limiting/rate_limit.hpp"
 #include "core/request_info.hpp"
 #include "core/route.hpp"
@@ -32,7 +33,7 @@ std::string bucket_name(
 
 class RateLimiter {
 public:
-    RateLimiter(RateLimitAlgorithmKind algorithm, const Clock &clock);
+    RateLimiter(RateLimitAlgorithmFactory create_algorithm, const Clock &clock);
 
     // nullopt: the route has no limits (no X-RateLimit-* headers)
     std::optional<RateLimitResult> check(const Route &route, const RequestInfo &request);
@@ -42,7 +43,7 @@ public:
 private:
     RateLimitAlgorithm &bucket_for(const std::string &name, const RateLimitParams &params);
 
-    RateLimitAlgorithmKind algorithm_;
+    RateLimitAlgorithmFactory create_algorithm_;
     const Clock &clock_;
     std::unordered_map<std::string, std::unique_ptr<RateLimitAlgorithm>> buckets_;
 };

@@ -1,6 +1,5 @@
 #include "core/rate_limiting/rate_limiter.hpp"
 
-#include <algorithm>
 #include <format>
 #include <vector>
 
@@ -30,8 +29,8 @@ std::string bucket_name(
     return ""; // unreachable
 }
 
-RateLimiter::RateLimiter(RateLimitAlgorithmKind algorithm, const Clock &clock)
-    : algorithm_(algorithm), clock_(clock) {}
+RateLimiter::RateLimiter(RateLimitAlgorithmFactory create_algorithm, const Clock &clock)
+    : create_algorithm_(create_algorithm), clock_(clock) {}
 
 // find the bucket or create it with the chosen algorithm
 RateLimitAlgorithm &RateLimiter::bucket_for(
@@ -41,7 +40,7 @@ RateLimitAlgorithm &RateLimiter::bucket_for(
     auto [it, inserted] = buckets_.try_emplace(name);
 
     if (inserted) {
-        it->second = make_rate_limit_algorithm(algorithm_, params, clock_.now());
+        it->second = create_algorithm_(params, clock_.now());
     }
 
     return *it->second;

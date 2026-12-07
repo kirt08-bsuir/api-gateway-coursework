@@ -375,15 +375,7 @@ core::RateLimitingConfig parse_rate_limiting(const YAML::Node &node) {
     check_keys(node, "rate_limiting", {"algorithm", "api_key_header"});
 
     if (node["algorithm"].IsDefined()) {
-        const std::string algorithm = required_string(node, "rate_limiting", "algorithm");
-        if (algorithm != "token_bucket") {
-            fail(
-                node["algorithm"],
-                "rate_limiting.algorithm",
-                std::format("expected token_bucket, got \"{}\"", algorithm)
-            );
-        }
-        rate_limiting.algorithm = core::RateLimitAlgorithmKind::TokenBucket;
+        rate_limiting.algorithm = required_string(node, "rate_limiting", "algorithm");
     }
 
     if (node["api_key_header"].IsDefined()) {

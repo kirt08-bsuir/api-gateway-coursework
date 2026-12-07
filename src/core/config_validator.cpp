@@ -10,6 +10,7 @@
 #include <unordered_set>
 #include <vector>
 
+#include "core/rate_limiting/algorithm_factory.hpp"
 #include "core/router.hpp"
 
 namespace gateway::core {
@@ -78,6 +79,14 @@ void validate_rate_limiting(
     const RateLimitingConfig &rate_limiting,
     std::vector<std::string> &errors
 ) {
+    if (find_rate_limit_algorithm(rate_limiting.algorithm) == nullptr) {
+        errors.push_back(std::format(
+            "rate_limiting.algorithm: unknown algorithm \"{}\" (available: {})",
+            rate_limiting.algorithm,
+            rate_limit_algorithm_names()
+        ));
+    }
+
     if (rate_limiting.api_key_header.empty()) {
         errors.emplace_back("rate_limiting.api_key_header: must not be empty");
     }

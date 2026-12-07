@@ -136,6 +136,13 @@ TEST(ConfigValidatorTest, RejectsEmptyApiKeyHeader) {
     EXPECT_TRUE(has_error(validate_config(config), "rate_limiting.api_key_header"));
 }
 
+TEST(ConfigValidatorTest, RejectsUnknownRateLimitAlgorithm) {
+    Config config{.routes = {valid_route("users", "/api/users")}};
+    config.rate_limiting.algorithm = "magic";
+
+    EXPECT_TRUE(has_error(validate_config(config), "unknown algorithm \"magic\""));
+}
+
 } // namespace
 
 } // namespace gateway::core
