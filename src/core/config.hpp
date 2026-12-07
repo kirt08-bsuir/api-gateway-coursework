@@ -33,10 +33,15 @@ struct LoadBalancingConfig {
     std::string algorithm = "round_robin";
 };
 
+struct UpstreamPoolConfig {
+    std::chrono::milliseconds idle_timeout{4000};
+};
+
 struct Config {
     ServerConfig server{};
     RateLimitingConfig rate_limiting{};
     LoadBalancingConfig load_balancing{};
+    UpstreamPoolConfig upstream_pool{};
     std::vector<Route> routes{};
 };
 

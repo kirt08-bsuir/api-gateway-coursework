@@ -15,6 +15,9 @@ rate_limiting:
 load_balancing:
     algorithm: round_robin
 
+upstream_pool:
+    idle_timeout_ms: 4000
+
 routes:
     - name: fastapi
       match:

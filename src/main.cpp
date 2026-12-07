@@ -60,7 +60,7 @@ int main(int argc, char *argv[]) {
     asio::io_context ioc; // event loop
 
     const gateway::core::Router router(std::move(config.routes));
-    gateway::net::UpstreamClient upstream_client;
+    gateway::net::UpstreamClient upstream_client(config.upstream_pool.idle_timeout);
 
     const gateway::core::SystemClock clock;
 
