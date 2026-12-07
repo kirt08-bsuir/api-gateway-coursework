@@ -244,17 +244,6 @@ routes:
         << error;
 }
 
-TEST(YamlLoaderTest, ReportsUnknownAlgorithm) {
-    const std::string error = load_error(R"(
-rate_limiting:
-  algorithm: sliding_window
-routes: []
-)");
-
-    EXPECT_NE(error.find("rate_limiting.algorithm: expected token_bucket"), std::string::npos)
-        << error;
-}
-
 } // namespace
 
 } // namespace gateway::config

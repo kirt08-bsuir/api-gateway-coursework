@@ -7,11 +7,6 @@
 
 namespace gateway::core {
 
-// Algorithms the gateway knows (`rate_limiting.algorithm` in YAML)
-enum class RateLimitAlgorithmKind {
-    TokenBucket,
-};
-
 struct LimitDecision {
     bool allowed = true;
     std::size_t remaining = 0;

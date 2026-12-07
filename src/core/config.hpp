@@ -25,7 +25,7 @@ struct ServerConfig {
 };
 
 struct RateLimitingConfig {
-    RateLimitAlgorithmKind algorithm = RateLimitAlgorithmKind::TokenBucket;
+    std::string algorithm = "token_bucket";
     std::string api_key_header = "X-API-Key";
 };
 
