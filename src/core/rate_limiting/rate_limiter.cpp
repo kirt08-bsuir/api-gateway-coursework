@@ -85,6 +85,7 @@ std::optional<RateLimitResult> RateLimiter::check(const Route &route, const Requ
         first = false;
     }
 
+    // Phase 2: diminish the amount of tokens in each bucket
     if (result.allowed) {
         for (RateLimitAlgorithm *bucket : buckets) {
             bucket->consume();
