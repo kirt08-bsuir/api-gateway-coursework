@@ -30,7 +30,7 @@ constexpr auto use_tuple = asio::as_tuple(asio::use_awaitable);
 asio::awaitable<HttpResponse> UpstreamClient::forward(
     const core::Upstream &upstream,
     const core::UpstreamTimeouts &timeouts,
-    HttpRequest request
+    HttpRequest &request
 ) {
     auto executor = co_await asio::this_coro::executor;
 

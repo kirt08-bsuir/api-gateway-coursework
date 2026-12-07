@@ -12,6 +12,9 @@ rate_limiting:
     algorithm: token_bucket
     api_key_header: X-API-Key
 
+load_balancing:
+    algorithm: round_robin
+
 routes:
     - name: fastapi
       match:
@@ -20,11 +23,12 @@ routes:
       strip_prefix: /api/fastapi
       upstreams:
         - http://127.0.0.1:9000
+        - http://127.0.0.1:9001
       timeout_ms: 3000
       rate_limits:
         - key: client_ip
-          rate: 0.5
-          burst: 3
+          rate: 50
+          burst: 100
         - key: global
           rate: 100
           burst: 200
@@ -36,7 +40,8 @@ routes:
       strip_prefix: /api/fastapi
       upstreams:
         - http://127.0.0.1:9000
+        - http://127.0.0.1:9001
       rate_limits:
         - key: api_key
-          rate: 0.5
-          burst: 2
+          rate: 50
+          burst: 100

@@ -46,7 +46,7 @@ public:
     boost::asio::awaitable<HttpResponse> forward(
         const core::Upstream &upstream,
         const core::UpstreamTimeouts &timeouts,
-        HttpRequest request
+        HttpRequest &request
     );
 };
 

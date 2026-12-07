@@ -14,6 +14,8 @@
 #include "core/clock.hpp"
 #include "core/config.hpp"
 #include "core/config_validator.hpp"
+#include "core/load_balancing/algorithm_factory.hpp"
+#include "core/load_balancing/upstream_selector.hpp"
 #include "core/rate_limiting/algorithm_factory.hpp"
 #include "core/rate_limiting/rate_limiter.hpp"
 #include "core/router.hpp"
@@ -61,9 +63,14 @@ int main(int argc, char *argv[]) {
     gateway::net::UpstreamClient upstream_client;
 
     const gateway::core::SystemClock clock;
+
     gateway::core::RateLimiter rate_limiter(
         gateway::core::find_rate_limit_algorithm(config.rate_limiting.algorithm),
         clock
+    );
+
+    gateway::core::UpstreamSelector upstream_selector(
+        gateway::core::find_load_balancer(config.load_balancing.algorithm)
     );
 
     const asio::ip::tcp::endpoint listen_endpoint{listen_address, config.server.listen.port};
@@ -74,6 +81,7 @@ int main(int argc, char *argv[]) {
         upstream_client,
         router,
         rate_limiter,
+        upstream_selector,
         config.rate_limiting.api_key_header
     );
     server.start();
