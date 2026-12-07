@@ -29,9 +29,14 @@ struct RateLimitingConfig {
     std::string api_key_header = "X-API-Key";
 };
 
+struct LoadBalancingConfig {
+    std::string algorithm = "round_robin";
+};
+
 struct Config {
     ServerConfig server{};
     RateLimitingConfig rate_limiting{};
+    LoadBalancingConfig load_balancing{};
     std::vector<Route> routes{};
 };
 

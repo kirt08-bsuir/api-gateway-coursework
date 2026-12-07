@@ -6,6 +6,7 @@
 #include <cstddef>
 
 #include "core/config.hpp"
+#include "core/load_balancing/upstream_selector.hpp"
 #include "core/rate_limiting/rate_limiter.hpp"
 #include "core/router.hpp"
 #include "net/upstream_client.hpp"
@@ -21,6 +22,7 @@ public:
         UpstreamClient &upstream_client,
         const core::Router &router,
         core::RateLimiter &rate_limiter,
+        core::UpstreamSelector &upstream_selector,
         std::string api_key_header
     );
 
@@ -39,6 +41,7 @@ private:
     const core::Router &router_;
 
     core::RateLimiter &rate_limiter_;
+    core::UpstreamSelector &upstream_selector_;
     const std::string api_key_header_;
 };
 

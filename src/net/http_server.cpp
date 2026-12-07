@@ -16,8 +16,10 @@
 #include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 #include "core/config.hpp"
+#include "core/load_balancing/upstream_selector.hpp"
 #include "core/rate_limiting/rate_limiter.hpp"
 #include "core/router.hpp"
 #include "net/proxy_headers.hpp"
@@ -213,6 +215,7 @@ std::string_view stage_name(UpstreamStage stage) {
 
 asio::awaitable<Response> proxy_request(
     UpstreamClient &upstream_client,
+    core::UpstreamSelector &upstream_selector,
     const core::Route &route,
     std::string upstream_target,
     Request req,
@@ -222,30 +225,42 @@ asio::awaitable<Response> proxy_request(
     const unsigned version = req.version();
     const bool head_request = req.method() == http::verb::head;
 
-    // now we get the first one, in the future it will be modified,
-    // when we will imlement balancing
-    const core::Upstream &upstream = route.upstreams.front();
-
     prepare_upstream_request(req, client, request_id);
     req.target(upstream_target);
 
     http::status status = http::status::bad_gateway;
-    try {
-        Response res = co_await upstream_client.forward(upstream, route.timeouts, std::move(req));
 
-        prepare_client_response(res, head_request, route.strip_prefix, upstream);
+    const std::vector<const core::Upstream *> upstreams = upstream_selector.order(route);
 
-        co_return res;
-    } catch (const UpstreamError &e) {
-        status = status_for_upstream_error(e);
-        fmt::print(
-            "[{}] upstream {} {} error: {} -> {}\n",
-            client,
-            upstream.address(),
-            stage_name(e.stage()),
-            e.code().message(),
-            static_cast<unsigned>(status)
-        );
+    for (std::size_t i = 0; i < upstreams.size(); ++i) {
+        const core::Upstream &upstream = *upstreams[i];
+
+        try {
+            Response res = co_await upstream_client.forward(upstream, route.timeouts, req);
+
+            prepare_client_response(res, head_request, route.strip_prefix, upstream);
+
+            co_return res;
+        } catch (const UpstreamError &e) {
+            status = status_for_upstream_error(e);
+
+            // Connect: the request was not sent, it is safe to try another upstream.
+            // Exchange: upstream may have processed it, a retry could create a second order.
+            const bool try_next = e.stage() == UpstreamStage::Connect && i + 1 < upstreams.size();
+
+            fmt::print(
+                "[{}] upstream {} {} error: {} -> {}\n",
+                client,
+                upstream.address(),
+                stage_name(e.stage()),
+                e.code().message(),
+                try_next ? "next upstream" : std::to_string(static_cast<unsigned>(status))
+            );
+
+            if (!try_next) {
+                break;
+            }
+        }
     }
 
     co_return make_error_response(
@@ -261,6 +276,7 @@ asio::awaitable<void> run_session(
     UpstreamClient &upstream_client,
     const core::Router &router,
     core::RateLimiter &rate_limiter,
+    core::UpstreamSelector &upstream_selector,
     const std::string &api_key_header,
     const core::ServerConfig &settings
 ) {
@@ -356,6 +372,7 @@ asio::awaitable<void> run_session(
 
             res = co_await proxy_request(
                 upstream_client,
+                upstream_selector,
                 *route_result.route,
                 route_result.upstream_target,
                 parser.release(),
@@ -405,10 +422,12 @@ HttpServer::HttpServer(
     UpstreamClient &upstream_client,
     const core::Router &router,
     core::RateLimiter &rate_limiter,
+    core::UpstreamSelector &upstream_selector,
     std::string api_key_header
 )
     : acceptor_(ioc, endpoint), settings_(settings), upstream_client_(upstream_client),
-      router_(router), rate_limiter_(rate_limiter), api_key_header_(std::move(api_key_header)) {}
+      router_(router), rate_limiter_(rate_limiter), upstream_selector_(upstream_selector),
+      api_key_header_(std::move(api_key_header)) {}
 
 void HttpServer::start() {
     fmt::print(
@@ -449,6 +468,7 @@ asio::awaitable<void> HttpServer::accept_loop() {
                 upstream_client_,
                 router_,
                 rate_limiter_,
+                upstream_selector_,
                 api_key_header_,
                 settings_
             ),

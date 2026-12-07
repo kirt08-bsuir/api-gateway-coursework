@@ -385,15 +385,34 @@ core::RateLimitingConfig parse_rate_limiting(const YAML::Node &node) {
     return rate_limiting;
 }
 
+core::LoadBalancingConfig parse_load_balancing(const YAML::Node &node) {
+    core::LoadBalancingConfig load_balancing;
+    if (!node.IsDefined() || node.IsNull()) {
+        return load_balancing;
+    }
+
+    if (!node.IsMap()) {
+        fail(node, "load_balancing", "expected a mapping");
+    }
+    check_keys(node, "load_balancing", {"algorithm"});
+
+    if (node["algorithm"].IsDefined()) {
+        load_balancing.algorithm = required_string(node, "load_balancing", "algorithm");
+    }
+
+    return load_balancing;
+}
+
 core::Config parse_config(const YAML::Node &root) {
     if (!root.IsMap()) {
         fail(root, "config", "expected a mapping with keys 'server' and 'routes'");
     }
-    check_keys(root, "config", {"server", "rate_limiting", "routes"});
+    check_keys(root, "config", {"server", "rate_limiting", "load_balancing", "routes"});
 
     core::Config config;
     config.server = parse_server(root["server"]);
     config.rate_limiting = parse_rate_limiting(root["rate_limiting"]);
+    config.load_balancing = parse_load_balancing(root["load_balancing"]);
 
     const YAML::Node routes = required_node(root, "config", "routes");
     if (!routes.IsSequence()) {

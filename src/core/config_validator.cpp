@@ -10,6 +10,7 @@
 #include <unordered_set>
 #include <vector>
 
+#include "core/load_balancing/algorithm_factory.hpp"
 #include "core/rate_limiting/algorithm_factory.hpp"
 #include "core/router.hpp"
 
@@ -98,6 +99,19 @@ void validate_rate_limiting(
     }
 }
 
+void validate_load_balancing(
+    const LoadBalancingConfig &load_balancing,
+    std::vector<std::string> &errors
+) {
+    if (find_load_balancer(load_balancing.algorithm) == nullptr) {
+        errors.push_back(std::format(
+            "load_balancing.algorithm: unknown algorithm \"{}\" (available: {})",
+            load_balancing.algorithm,
+            load_balancer_names()
+        ));
+    }
+}
+
 void validate_route(
     const Route &route,
     std::size_t index,
@@ -177,8 +191,6 @@ void validate_route(
 
     if (route.upstreams.empty()) {
         error("at least one upstream is required");
-    } else if (route.upstreams.size() > 1) {
-        error("only one upstream is supported for now (load balancing is not implemented yet)");
     }
 }
 
@@ -190,6 +202,7 @@ std::vector<std::string> validate_config(const Config &config) {
     validate_server(config.server, errors);
 
     validate_rate_limiting(config.rate_limiting, errors);
+    validate_load_balancing(config.load_balancing, errors);
 
     if (config.routes.empty()) {
         errors.emplace_back("routes: at least one route is required");
