@@ -114,6 +114,28 @@ TEST(ConfigValidatorTest, RejectsZeroRouteTimeouts) {
     EXPECT_TRUE(has_error(errors, "routes[0] (users): timeout_ms must be greater than 0"));
 }
 
+TEST(ConfigValidatorTest, RejectsBadRateLimits) {
+    Route route = valid_route("users", "/api/users");
+    route.rate_limits = {
+        {.key = RateLimitKey::ClientIp, .params = {.rate = 0.0, .burst = 10}},
+        {.key = RateLimitKey::Global, .params = {.rate = 10.0, .burst = 0}},
+    };
+
+    const std::vector<std::string> errors = validate_config(Config{.routes = {route}});
+
+    EXPECT_EQ(errors.size(), 2);
+    EXPECT_TRUE(has_error(errors, "routes[0] (users): rate_limits[0].rate must be between"));
+    EXPECT_TRUE(has_error(errors, "routes[0] (users): rate_limits[1].burst must be greater than 0")
+    );
+}
+
+TEST(ConfigValidatorTest, RejectsEmptyApiKeyHeader) {
+    Config config{.routes = {valid_route("users", "/api/users")}};
+    config.rate_limiting.api_key_header = "";
+
+    EXPECT_TRUE(has_error(validate_config(config), "rate_limiting.api_key_header"));
+}
+
 } // namespace
 
 } // namespace gateway::core

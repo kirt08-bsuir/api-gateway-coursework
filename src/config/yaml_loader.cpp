@@ -8,9 +8,13 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <type_traits>
 #include <utility>
 #include <vector>
 #include <yaml-cpp/yaml.h>
+
+#include "core/config.hpp"
+#include "core/rate_limiting/rate_limit.hpp"
 
 namespace gateway::config {
 
@@ -145,6 +149,93 @@ std::chrono::milliseconds optional_milliseconds(
     return std::chrono::milliseconds(value);
 }
 
+template <typename T> constexpr std::string_view default_expected_name() {
+    if constexpr (std::is_unsigned_v<T>) {
+        return "a non-negative integer";
+    } else if constexpr (std::is_integral_v<T>) {
+        return "an integer";
+    } else if constexpr (std::is_floating_point_v<T>) {
+        return "a number";
+    } else {
+        return "a valid value";
+    }
+}
+
+template <typename T>
+T required_number(
+    const YAML::Node &parent,
+    std::string_view parent_path,
+    std::string_view key,
+    std::string_view expected = default_expected_name<T>()
+) {
+    const YAML::Node node = required_node(parent, parent_path, key);
+
+    T value{};
+    if (!YAML::convert<T>::decode(node, value)) {
+        fail(node, join_path(parent_path, key), std::format("expected {}", expected));
+    }
+
+    return value;
+}
+
+core::RateLimitKey parse_rate_limit_key(const YAML::Node &limit, std::string_view limit_path) {
+    const std::string key = required_string(limit, limit_path, "key");
+
+    if (key == "client_ip") {
+        return core::RateLimitKey::ClientIp;
+    }
+    if (key == "api_key") {
+        return core::RateLimitKey::ApiKey;
+    }
+    if (key == "global") {
+        return core::RateLimitKey::Global;
+    }
+
+    fail(
+        limit["key"],
+        join_path(limit_path, "key"),
+        std::format("expected client_ip, api_key or global, got \"{}\"", key)
+    );
+}
+
+// here we parse `rate_limits` block inside route
+std::vector<core::RateLimit> parse_rate_limits(
+    const YAML::Node &route,
+    std::string_view route_path
+) {
+    const YAML::Node list = route["rate_limits"];
+    const std::string path = join_path(route_path, "rate_limits");
+    if (!list.IsDefined() || list.IsNull()) {
+        return {};
+    }
+    if (!list.IsSequence()) {
+        fail(list, path, "expected a list");
+    }
+
+    std::vector<core::RateLimit> result;
+    result.reserve(list.size());
+
+    for (std::size_t i = 0; i < list.size(); ++i) {
+        const YAML::Node item = list[i];
+        const std::string item_path = std::format("{}[{}]", path, i);
+
+        if (!item.IsMap()) {
+            fail(item, item_path, "expected a mapping");
+        }
+        check_keys(item, item_path, {"key", "rate", "burst"});
+
+        result.push_back({
+            .key = parse_rate_limit_key(item, item_path),
+            .params =
+                {
+                    .rate = required_number<double>(item, item_path, "rate"),
+                    .burst = required_number<std::size_t>(item, item_path, "burst"),
+                },
+        });
+    }
+    return result;
+}
+
 std::vector<core::Upstream> parse_upstreams(const YAML::Node &route, std::string_view route_path) {
     const std::string path = join_path(route_path, "upstreams");
     const YAML::Node list = required_node(route, route_path, "upstreams");
@@ -177,7 +268,15 @@ core::Route parse_route(const YAML::Node &node, std::string_view path) {
     check_keys(
         node,
         path,
-        {"name", "match", "strip_prefix", "upstreams", "timeout_ms", "connect_timeout_ms"}
+        {
+            "name",
+            "match",
+            "strip_prefix",
+            "upstreams",
+            "timeout_ms",
+            "connect_timeout_ms",
+            "rate_limits",
+        }
     );
 
     const std::string match_path = join_path(path, "match");
@@ -201,6 +300,7 @@ core::Route parse_route(const YAML::Node &node, std::string_view path) {
                     optional_milliseconds(node, path, "connect_timeout_ms", defaults.connect),
                 .response = optional_milliseconds(node, path, "timeout_ms", defaults.response),
             },
+        .rate_limits = parse_rate_limits(node, path),
     };
 }
 
@@ -259,14 +359,49 @@ core::ServerConfig parse_server(const YAML::Node &node) {
     return server;
 }
 
+// here we parse separeted root section
+core::RateLimitingConfig parse_rate_limiting(const YAML::Node &node) {
+    core::RateLimitingConfig rate_limiting;
+
+    // default values
+    if (!node.IsDefined() || node.IsNull()) {
+        return rate_limiting;
+    }
+
+    if (!node.IsMap()) {
+        fail(node, "rate_limiting", "expected a mapping");
+    }
+
+    check_keys(node, "rate_limiting", {"algorithm", "api_key_header"});
+
+    if (node["algorithm"].IsDefined()) {
+        const std::string algorithm = required_string(node, "rate_limiting", "algorithm");
+        if (algorithm != "token_bucket") {
+            fail(
+                node["algorithm"],
+                "rate_limiting.algorithm",
+                std::format("expected token_bucket, got \"{}\"", algorithm)
+            );
+        }
+        rate_limiting.algorithm = core::RateLimitAlgorithmKind::TokenBucket;
+    }
+
+    if (node["api_key_header"].IsDefined()) {
+        rate_limiting.api_key_header = required_string(node, "rate_limiting", "api_key_header");
+    }
+
+    return rate_limiting;
+}
+
 core::Config parse_config(const YAML::Node &root) {
     if (!root.IsMap()) {
         fail(root, "config", "expected a mapping with keys 'server' and 'routes'");
     }
-    check_keys(root, "config", {"server", "routes"});
+    check_keys(root, "config", {"server", "rate_limiting", "routes"});
 
     core::Config config;
     config.server = parse_server(root["server"]);
+    config.rate_limiting = parse_rate_limiting(root["rate_limiting"]);
 
     const YAML::Node routes = required_node(root, "config", "routes");
     if (!routes.IsSequence()) {

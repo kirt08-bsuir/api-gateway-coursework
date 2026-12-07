@@ -33,6 +33,9 @@ bool is_valid_path_prefix(std::string_view prefix) {
 constexpr std::size_t min_headers_bytes = 1024;
 constexpr std::size_t max_headers_bytes = 1024 * 1024;
 
+constexpr double min_rate = 0.0001; // ~ one request per 3 hours
+constexpr double max_rate = 1'000'000.0;
+
 void validate_server(const ServerConfig &server, std::vector<std::string> &errors) {
     const auto require = [&](bool condition, std::string_view key, std::string_view rule) {
         if (!condition) {
@@ -69,6 +72,21 @@ void validate_server(const ServerConfig &server, std::vector<std::string> &error
         "write_timeout_ms",
         "must be greater than 0"
     );
+}
+
+void validate_rate_limiting(
+    const RateLimitingConfig &rate_limiting,
+    std::vector<std::string> &errors
+) {
+    if (rate_limiting.api_key_header.empty()) {
+        errors.emplace_back("rate_limiting.api_key_header: must not be empty");
+    }
+
+    if (!(std::ranges::all_of(rate_limiting.api_key_header, [](unsigned char c) {
+            return c > 32 && c < 127 && c != ':';
+        }))) {
+        errors.emplace_back("rate_limiting.api_key_header: must be a valid HTTP header name");
+    }
 }
 
 void validate_route(
@@ -132,6 +150,22 @@ void validate_route(
         error("timeout_ms must be greater than 0");
     }
 
+    for (std::size_t i = 0; i < route.rate_limits.size(); ++i) {
+        const RateLimitParams &params = route.rate_limits[i].params;
+
+        if (!(params.rate >= min_rate && params.rate <= max_rate)) {
+            error(std::format(
+                "rate_limits[{}].rate must be between {:.4f} and {:.0f}",
+                i,
+                min_rate,
+                max_rate
+            ));
+        }
+        if (params.burst == 0) {
+            error(std::format("rate_limits[{}].burst must be greater than 0", i));
+        }
+    }
+
     if (route.upstreams.empty()) {
         error("at least one upstream is required");
     } else if (route.upstreams.size() > 1) {
@@ -145,6 +179,8 @@ std::vector<std::string> validate_config(const Config &config) {
     std::vector<std::string> errors;
 
     validate_server(config.server, errors);
+
+    validate_rate_limiting(config.rate_limiting, errors);
 
     if (config.routes.empty()) {
         errors.emplace_back("routes: at least one route is required");
