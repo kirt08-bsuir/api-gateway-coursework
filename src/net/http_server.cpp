@@ -13,6 +13,7 @@
 #include <fmt/format.h>
 #include <fmt/ranges.h>
 #include <optional>
+#include <spdlog/spdlog.h>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -22,6 +23,7 @@
 #include "core/load_balancing/upstream_selector.hpp"
 #include "core/rate_limiting/rate_limiter.hpp"
 #include "core/router.hpp"
+#include "net/access_log.hpp"
 #include "net/proxy_headers.hpp"
 #include "net/upstream_client.hpp"
 
@@ -70,9 +72,9 @@ void log_exception(std::exception_ptr error) {
     try {
         std::rethrow_exception(error);
     } catch (const std::exception &e) {
-        fmt::print(stderr, "coroutine failed: {}\n", e.what());
+        spdlog::error("coroutine failed: {}", e.what());
     } catch (...) {
-        fmt::print(stderr, "coroutine failed: unknown exception\n");
+        spdlog::error("coroutine failed: unknown exception");
     }
 }
 
@@ -154,6 +156,11 @@ std::optional<http::status> status_for_read_error(const beast::error_code &ec) {
     return std::nullopt;
 }
 
+void finish_request(AccessRecord &record) {
+    record.duration = std::chrono::steady_clock::now() - record.started;
+    write_access_log(record);
+}
+
 // Sends an error response when reading the client request fails.
 // `partial` contains only the part of the request we managed to read before the error
 // (for example, headers might be parsed, so we can still extract X-Request-Id).
@@ -161,40 +168,41 @@ asio::awaitable<void> reject_request(
     beast::tcp_stream &stream,
     const beast::error_code &read_ec,
     const Request &partial,
-    const std::string &client,
+    AccessRecord &record,
     const core::ServerConfig &settings
 ) {
+    if (record.request_id.empty()) {
+        record.request_id = take_request_id(partial);
+    }
+
+    // the stream is already closed by the timer, there is nobody to answer
     if (read_ec == beast::error::timeout) {
-        fmt::print("[{}] request read timeout -> 408, connection closed\n", client);
+        record.status = 408;
+        finish_request(record);
         co_return;
     }
 
     const std::optional<http::status> status = status_for_read_error(read_ec);
     if (!status) {
-        fmt::print("[{}] client left: {}\n", client, read_ec.message());
+        spdlog::debug("[{}] client left: {}", record.client, read_ec.message());
         co_return;
     }
-
-    const std::string request_id = take_request_id(partial);
 
     Response res = make_error_response(
         *status,
         11, // HTTP 1.1
         fmt::format("{} {}", static_cast<unsigned>(*status), http::obsolete_reason(*status))
     );
-    res.set("X-Request-Id", request_id);
+    res.set("X-Request-Id", record.request_id);
     res.keep_alive(false);
 
-    fmt::print(
-        "[{}] bad request: {} -> {} id={}\n",
-        client,
-        read_ec.message(),
-        res.result_int(),
-        request_id
-    );
+    spdlog::debug("[{}] bad request: {}", record.client, read_ec.message());
 
     stream.expires_after(settings.write_timeout);
     co_await http::async_write(stream, res, use_tuple);
+
+    record.status = res.result_int();
+    finish_request(record);
 }
 
 bool expects_continue(const Request &header) {
@@ -219,13 +227,12 @@ asio::awaitable<Response> proxy_request(
     const core::Route &route,
     std::string upstream_target,
     Request req,
-    const std::string &client,
-    const std::string &request_id
+    AccessRecord &record
 ) {
     const unsigned version = req.version();
     const bool head_request = req.method() == http::verb::head;
 
-    prepare_upstream_request(req, client, request_id);
+    prepare_upstream_request(req, record.client, record.request_id);
     req.target(upstream_target);
 
     http::status status = http::status::bad_gateway;
@@ -234,6 +241,7 @@ asio::awaitable<Response> proxy_request(
 
     for (std::size_t i = 0; i < upstreams.size(); ++i) {
         const core::Upstream &upstream = *upstreams[i];
+        record.upstream = upstream.address();
 
         try {
             Response res = co_await upstream_client.forward(upstream, route.timeouts, req);
@@ -248,13 +256,13 @@ asio::awaitable<Response> proxy_request(
             // Exchange: upstream may have processed it, a retry could create a second order.
             const bool try_next = e.stage() == UpstreamStage::Connect && i + 1 < upstreams.size();
 
-            fmt::print(
-                "[{}] upstream {} {} error: {} -> {}\n",
-                client,
-                upstream.address(),
+            spdlog::warn(
+                "upstream {} {} error: {} -> {} request_id={}",
+                record.upstream,
                 stage_name(e.stage()),
                 e.code().message(),
-                try_next ? "next upstream" : std::to_string(static_cast<unsigned>(status))
+                try_next ? "next upstream" : std::to_string(static_cast<unsigned>(status)),
+                record.request_id
             );
 
             if (!try_next) {
@@ -284,7 +292,7 @@ asio::awaitable<void> run_session(
 
     const tcp::endpoint peer = stream.socket().remote_endpoint(ec);
     const std::string client = ec ? "unknown" : peer.address().to_string();
-    fmt::print("[{}] connected\n", client);
+    spdlog::debug("[{}] connected", client);
 
     beast::flat_buffer buffer;
 
@@ -303,6 +311,9 @@ asio::awaitable<void> run_session(
             buffer.commit(recieved);
         }
 
+        AccessRecord record;
+        record.client = client;
+
         RequestParser parser;
         parser.header_limit(static_cast<std::uint32_t>(settings.max_header_bytes));
         parser.body_limit(settings.max_body_bytes);
@@ -313,20 +324,25 @@ asio::awaitable<void> run_session(
             co_await http::async_read_header(stream, buffer, parser, use_tuple);
 
         if (header_ec) {
-            co_await reject_request(stream, header_ec, parser.get(), client, settings);
+            co_await reject_request(stream, header_ec, parser.get(), record, settings);
             break;
         }
 
         const Request &header = parser.get();
         bool keep_alive = header.keep_alive();
         const unsigned version = header.version();
-        const std::string method = header.method_string();
-        const std::string target = header.target();
-        const std::string request_id = take_request_id(header);
 
         core::RequestInfo request_info = make_request_info(header, client, api_key_header);
+
         // make a decision based only on headers
         const core::RouteResult route_result = router.match(request_info);
+
+        record.request_id = take_request_id(header);
+        record.method = request_info.method;
+        record.path = request_info.path;
+        if (route_result.route) {
+            record.route = route_result.route->name;
+        }
 
         std::optional<core::RateLimitResult> limit;
         if (route_result.status == core::MatchStatus::Matched) {
@@ -366,9 +382,11 @@ asio::awaitable<void> run_session(
             auto [body_ec, body_bytes] =
                 co_await http::async_read(stream, buffer, parser, use_tuple);
             if (body_ec) {
-                co_await reject_request(stream, body_ec, parser.get(), client, settings);
+                co_await reject_request(stream, body_ec, parser.get(), record, settings);
                 break;
             }
+
+            const auto upstream_started = std::chrono::steady_clock::now();
 
             res = co_await proxy_request(
                 upstream_client,
@@ -376,32 +394,28 @@ asio::awaitable<void> run_session(
                 *route_result.route,
                 route_result.upstream_target,
                 parser.release(),
-                client,
-                request_id
+                record
             );
+
+            record.upstream_duration = std::chrono::steady_clock::now() - upstream_started;
         }
 
         if (limit) {
             res.set("X-RateLimit-Limit", std::to_string(limit->limit));
             res.set("X-RateLimit-Remaining", std::to_string(limit->remaining));
         }
-        res.set("X-Request-Id", request_id);
+        res.set("X-Request-Id", record.request_id);
         res.keep_alive(keep_alive);
-        fmt::print(
-            "[{}] {} {} -> {} {} id={}\n",
-            client,
-            method,
-            target,
-            route_result.route ? route_result.route->name : "-",
-            res.result_int(),
-            request_id
-        );
 
         stream.expires_after(settings.write_timeout);
 
         auto [write_ec, written] = co_await http::async_write(stream, res, use_tuple);
+
+        record.status = res.result_int();
+        finish_request(record);
+
         if (write_ec) {
-            fmt::print("[{}] write error: {}\n", client, write_ec.message());
+            spdlog::debug("[{}] write error: {}", client, write_ec.message());
             break;
         }
 
@@ -410,7 +424,7 @@ asio::awaitable<void> run_session(
     }
 
     stream.socket().shutdown(tcp::socket::shutdown_send, ec);
-    fmt::print("[{}] disconnected\n", client);
+    spdlog::debug("[{}] disconnected", client);
 }
 
 } // namespace
@@ -430,8 +444,8 @@ HttpServer::HttpServer(
       api_key_header_(std::move(api_key_header)) {}
 
 void HttpServer::start() {
-    fmt::print(
-        "listening on {}:{}\n",
+    spdlog::info(
+        "listening on {}:{}",
         acceptor_.local_endpoint().address().to_string(),
         acceptor_.local_endpoint().port()
     );
@@ -447,12 +461,12 @@ asio::awaitable<void> HttpServer::accept_loop() {
         if (ec == asio::error::operation_aborted)
             co_return;
         if (ec) {
-            fmt::print(stderr, "accept error: {}\n", ec.message());
+            spdlog::error("accept error: {}", ec.message());
             continue;
         }
 
         if (active_connections_ >= settings_.max_connections) {
-            fmt::print(stderr, "connection limit {} reached, closing\n", settings_.max_connections);
+            spdlog::warn("connection limit {} reached, closing", settings_.max_connections);
             beast::error_code ignored;
             socket.close(ignored);
             continue;

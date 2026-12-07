@@ -6,6 +6,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <fmt/core.h>
+#include <spdlog/spdlog.h>
 #include <string>
 #include <utility>
 #include <vector>
@@ -19,6 +20,7 @@
 #include "core/rate_limiting/algorithm_factory.hpp"
 #include "core/rate_limiting/rate_limiter.hpp"
 #include "core/router.hpp"
+#include "net/access_log.hpp"
 #include "net/http_server.hpp"
 #include "net/upstream_client.hpp"
 
@@ -26,6 +28,8 @@ namespace asio = boost::asio;
 
 int main(int argc, char *argv[]) {
     const std::string config_path = argc > 1 ? argv[1] : "gateway.yaml";
+
+    gateway::net::init_logging();
 
     gateway::core::Config config;
     try {
@@ -88,7 +92,7 @@ int main(int argc, char *argv[]) {
 
     asio::signal_set signals(ioc, SIGINT, SIGTERM);
     signals.async_wait([&ioc](const boost::system::error_code &, int sig) {
-        fmt::print("\nsignal {}, stopping\n", sig);
+        spdlog::info("signal {}, stopping", sig);
         ioc.stop();
     });
 
