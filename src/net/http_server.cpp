@@ -6,6 +6,7 @@
 #include <boost/asio/use_awaitable.hpp>
 #include <boost/beast/core.hpp>
 #include <boost/beast/http.hpp>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <exception>
@@ -17,6 +18,7 @@
 #include <utility>
 
 #include "core/config.hpp"
+#include "core/rate_limiting/rate_limiter.hpp"
 #include "core/router.hpp"
 #include "net/proxy_headers.hpp"
 #include "net/upstream_client.hpp"
@@ -85,7 +87,11 @@ Response make_error_response(http::status status, unsigned version, std::string_
  * @param request beast::request that you got from client
  * @param client address of original client
  */
-core::RequestInfo make_request_info(const Request &request, const std::string &client) {
+core::RequestInfo make_request_info(
+    const Request &request,
+    const std::string &client,
+    const std::string api_key_header
+) {
     const std::string_view target = request.target();
     const std::size_t question_mark_pos = target.find('?');
 
@@ -96,6 +102,7 @@ core::RequestInfo make_request_info(const Request &request, const std::string &c
                      ? ""
                      : std::string(target.substr(question_mark_pos + 1)),
         .client_ip = client,
+        .api_key = std::string(request[api_key_header]),
     };
 }
 
@@ -107,6 +114,16 @@ Response make_routing_error(const core::RouteResult &route_result, unsigned vers
     Response res =
         make_error_response(http::status::method_not_allowed, version, "405 Method Not Allowed");
     res.set(http::field::allow, fmt::format("{}", fmt::join(route_result.route->methods, ", ")));
+
+    return res;
+}
+
+Response make_rate_limit_error(const core::RateLimitResult &limit, unsigned version) {
+    Response res =
+        make_error_response(http::status::too_many_requests, version, "429 Too Many Requests");
+
+    const auto seconds = std::chrono::ceil<std::chrono::seconds>(limit.retry_after);
+    res.set(http::field::retry_after, std::to_string(seconds.count()));
 
     return res;
 }
@@ -243,6 +260,8 @@ asio::awaitable<void> run_session(
     [[maybe_unused]] ConnectionSlot slot,
     UpstreamClient &upstream_client,
     const core::Router &router,
+    core::RateLimiter &rate_limiter,
+    const std::string &api_key_header,
     const core::ServerConfig &settings
 ) {
     beast::error_code ec;
@@ -289,8 +308,14 @@ asio::awaitable<void> run_session(
         const std::string target = header.target();
         const std::string request_id = take_request_id(header);
 
+        core::RequestInfo request_info = make_request_info(header, client, api_key_header);
         // make a decision based only on headers
-        const core::RouteResult route_result = router.match(make_request_info(header, client));
+        const core::RouteResult route_result = router.match(request_info);
+
+        std::optional<core::RateLimitResult> limit;
+        if (route_result.status == core::MatchStatus::Matched) {
+            limit = rate_limiter.check(*route_result.route, request_info);
+        }
 
         Response res;
 
@@ -299,6 +324,13 @@ asio::awaitable<void> run_session(
 
             // is_done() == false: the request has a body that we have NOT read yet, it is still in
             // the socket.
+            if (!parser.is_done()) {
+                keep_alive = false;
+            }
+        } else if (limit && !limit->allowed) {
+            res = make_rate_limit_error(*limit, version);
+
+            // same as above: the unread body is still in the socket
             if (!parser.is_done()) {
                 keep_alive = false;
             }
@@ -332,6 +364,10 @@ asio::awaitable<void> run_session(
             );
         }
 
+        if (limit) {
+            res.set("X-RateLimit-Limit", std::to_string(limit->limit));
+            res.set("X-RateLimit-Remaining", std::to_string(limit->remaining));
+        }
         res.set("X-Request-Id", request_id);
         res.keep_alive(keep_alive);
         fmt::print(
@@ -367,10 +403,12 @@ HttpServer::HttpServer(
     const tcp::endpoint &endpoint,
     const core::ServerConfig &settings,
     UpstreamClient &upstream_client,
-    const core::Router &router
+    const core::Router &router,
+    core::RateLimiter &rate_limiter,
+    std::string api_key_header
 )
     : acceptor_(ioc, endpoint), settings_(settings), upstream_client_(upstream_client),
-      router_(router) {}
+      router_(router), rate_limiter_(rate_limiter), api_key_header_(std::move(api_key_header)) {}
 
 void HttpServer::start() {
     fmt::print(
@@ -410,6 +448,8 @@ asio::awaitable<void> HttpServer::accept_loop() {
                 ConnectionSlot(active_connections_),
                 upstream_client_,
                 router_,
+                rate_limiter_,
+                api_key_header_,
                 settings_
             ),
             log_exception

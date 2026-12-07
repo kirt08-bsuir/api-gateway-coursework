@@ -6,6 +6,7 @@
 #include <cstddef>
 
 #include "core/config.hpp"
+#include "core/rate_limiting/rate_limiter.hpp"
 #include "core/router.hpp"
 #include "net/upstream_client.hpp"
 
@@ -18,7 +19,9 @@ public:
         const boost::asio::ip::tcp::endpoint &endpoint,
         const core::ServerConfig &settings,
         UpstreamClient &upstream_client,
-        const core::Router &router
+        const core::Router &router,
+        core::RateLimiter &rate_limiter,
+        std::string api_key_header
     );
 
     void start();
@@ -34,6 +37,9 @@ private:
     UpstreamClient &upstream_client_;
 
     const core::Router &router_;
+
+    core::RateLimiter &rate_limiter_;
+    const std::string api_key_header_;
 };
 
 } // namespace gateway::net
