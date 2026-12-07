@@ -6,8 +6,10 @@
 #include <boost/beast/http/string_body.hpp>
 #include <boost/system/error_code.hpp>
 #include <boost/system/system_error.hpp>
+#include <chrono>
 
 #include "core/upstream.hpp"
+#include "net/connection_pool.hpp"
 
 namespace gateway::net {
 
@@ -34,6 +36,8 @@ private:
 
 class UpstreamClient {
 public:
+    explicit UpstreamClient(std::chrono::milliseconds pool_idle_timeout);
+
     /**
      * @brief Forwards HTTP request to specified upstream server and returns its response
      * @param upstream Target backend service (host and port)
@@ -48,6 +52,9 @@ public:
         const core::UpstreamTimeouts &timeouts,
         HttpRequest &request
     );
+
+private:
+    ConnectionPool pool_;
 };
 
 } // namespace gateway::net

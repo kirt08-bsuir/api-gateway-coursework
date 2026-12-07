@@ -44,6 +44,7 @@ add_executable(gateway
     src/net/http_server.cpp
     src/net/upstream_client.cpp
     src/net/proxy_headers.cpp
+    src/net/connection_pool.cpp
 )
 target_compile_definitions(gateway PRIVATE BOOST_ASIO_NO_DEPRECATED)
 target_link_libraries(gateway PRIVATE gateway_core gateway_config fmt::fmt Boost::asio Boost::beast Boost::uuid)

@@ -261,6 +261,19 @@ routes:
     EXPECT_EQ(config.routes[0].upstreams[1].host, "users-2");
 }
 
+TEST(YamlLoaderTest, LoadsUpstreamPool) {
+    const core::Config config = load_config_file(write_temp_config(R"(
+upstream_pool:
+  idle_timeout_ms: 0
+routes:
+  - name: users
+    match: {prefix: /api/users}
+    upstreams: [http://users-service:9000]
+)"));
+
+    EXPECT_EQ(config.upstream_pool.idle_timeout, std::chrono::milliseconds(0));
+}
+
 } // namespace
 
 } // namespace gateway::config

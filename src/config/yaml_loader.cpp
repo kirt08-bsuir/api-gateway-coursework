@@ -403,16 +403,38 @@ core::LoadBalancingConfig parse_load_balancing(const YAML::Node &node) {
     return load_balancing;
 }
 
+core::UpstreamPoolConfig parse_upstream_pool(const YAML::Node &node) {
+    core::UpstreamPoolConfig pool;
+    if (!node.IsDefined() || node.IsNull()) {
+        return pool;
+    }
+
+    if (!node.IsMap()) {
+        fail(node, "upstream_pool", "expected a mapping");
+    }
+    check_keys(node, "upstream_pool", {"idle_timeout_ms"});
+
+    pool.idle_timeout =
+        optional_milliseconds(node, "upstream_pool", "idle_timeout_ms", pool.idle_timeout);
+
+    return pool;
+}
+
 core::Config parse_config(const YAML::Node &root) {
     if (!root.IsMap()) {
         fail(root, "config", "expected a mapping with keys 'server' and 'routes'");
     }
-    check_keys(root, "config", {"server", "rate_limiting", "load_balancing", "routes"});
+    check_keys(
+        root,
+        "config",
+        {"server", "rate_limiting", "load_balancing", "upstream_pool", "routes"}
+    );
 
     core::Config config;
     config.server = parse_server(root["server"]);
     config.rate_limiting = parse_rate_limiting(root["rate_limiting"]);
     config.load_balancing = parse_load_balancing(root["load_balancing"]);
+    config.upstream_pool = parse_upstream_pool(root["upstream_pool"]);
 
     const YAML::Node routes = required_node(root, "config", "routes");
     if (!routes.IsSequence()) {

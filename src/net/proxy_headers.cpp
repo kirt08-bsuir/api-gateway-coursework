@@ -71,8 +71,6 @@ void prepare_client_response(
     std::string_view strip_prefix,
     const core::Upstream &upstream
 ) {
-    const bool was_chunked = response.chunked();
-
     remove_hop_by_hop(response);
 
     response.erase(http::field::server);
@@ -85,7 +83,10 @@ void prepare_client_response(
         );
     }
 
-    if (was_chunked && !head_request) {
+    const bool without_body = head_request || response.result() == http::status::no_content ||
+                              response.result() == http::status::not_modified;
+
+    if (!without_body && response.find(http::field::content_length) == response.end()) {
         response.prepare_payload();
     }
 }
