@@ -23,7 +23,7 @@ routes:
       timeout_ms: 3000
       rate_limits:
         - key: client_ip
-          rate: 0.0000001
+          rate: 0.5
           burst: 3
         - key: global
           rate: 100
