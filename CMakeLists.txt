@@ -25,6 +25,8 @@ add_library(gateway_core STATIC
     src/core/rate_limiting/algorithms/token_bucket.cpp
     src/core/rate_limiting/algorithm_factory.cpp
     src/core/rate_limiting/rate_limiter.cpp
+    src/core/load_balancing/algorithm_factory.cpp
+    src/core/load_balancing/upstream_selector.cpp
 )
 
 target_include_directories(gateway_core PUBLIC src)
@@ -55,6 +57,7 @@ add_executable(core_tests
     tests/core/headers_test.cpp
     tests/core/token_bucket_test.cpp
     tests/core/rate_limiter_test.cpp
+    tests/core/upstream_selector_test.cpp
 )
 
 target_link_libraries(core_tests PRIVATE gateway_core GTest::gtest_main)

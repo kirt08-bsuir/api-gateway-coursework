@@ -244,6 +244,23 @@ routes:
         << error;
 }
 
+TEST(YamlLoaderTest, LoadsLoadBalancing) {
+    const core::Config config = load_config_file(write_temp_config(R"(
+load_balancing:
+  algorithm: round_robin
+routes:
+  - name: users
+    match: {prefix: /api/users}
+    upstreams:
+      - http://users-1:9000
+      - http://users-2:9000
+)"));
+
+    EXPECT_EQ(config.load_balancing.algorithm, "round_robin");
+    ASSERT_EQ(config.routes[0].upstreams.size(), 2);
+    EXPECT_EQ(config.routes[0].upstreams[1].host, "users-2");
+}
+
 } // namespace
 
 } // namespace gateway::config

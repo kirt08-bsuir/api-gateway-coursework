@@ -143,6 +143,20 @@ TEST(ConfigValidatorTest, RejectsUnknownRateLimitAlgorithm) {
     EXPECT_TRUE(has_error(validate_config(config), "unknown algorithm \"magic\""));
 }
 
+TEST(ConfigValidatorTest, RejectsUnknownLoadBalancer) {
+    Config config{.routes = {valid_route("users", "/api/users")}};
+    config.load_balancing.algorithm = "magic";
+
+    EXPECT_TRUE(has_error(validate_config(config), "load_balancing.algorithm: unknown algorithm"));
+}
+
+TEST(ConfigValidatorTest, AllowsSeveralUpstreams) {
+    Route route = valid_route("users", "/api/users");
+    route.upstreams.push_back({.host = "127.0.0.1", .port = 9001});
+
+    EXPECT_TRUE(validate_config(Config{.routes = {route}}).empty());
+}
+
 } // namespace
 
 } // namespace gateway::core
