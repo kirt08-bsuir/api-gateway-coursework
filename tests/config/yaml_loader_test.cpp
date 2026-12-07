@@ -167,6 +167,94 @@ routes:
     ) << error;
 }
 
+TEST(YamlLoaderTest, LoadsRateLimits) {
+    const core::Config config = load_config_file(write_temp_config(R"(
+rate_limiting:
+  algorithm: token_bucket
+  api_key_header: X-Partner-Key
+routes:
+  - name: users
+    match: {prefix: /api/users}
+    upstreams: [http://users-service:9000]
+    rate_limits:
+      - key: client_ip
+        rate: 0.5
+        burst: 3
+      - key: api_key
+        rate: 10
+        burst: 20
+      - key: global
+        rate: 100
+        burst: 200
+)"));
+
+    EXPECT_EQ(config.rate_limiting.api_key_header, "X-Partner-Key");
+
+    const std::vector<core::RateLimit> &limits = config.routes[0].rate_limits;
+    ASSERT_EQ(limits.size(), 3);
+    EXPECT_EQ(limits[0].key, core::RateLimitKey::ClientIp);
+    EXPECT_DOUBLE_EQ(limits[0].params.rate, 0.5);
+    EXPECT_EQ(limits[0].params.burst, 3);
+    EXPECT_EQ(limits[1].key, core::RateLimitKey::ApiKey);
+    EXPECT_EQ(limits[2].key, core::RateLimitKey::Global);
+}
+
+TEST(YamlLoaderTest, RateLimitsAreOptional) {
+    const core::Config config = load_config_file(write_temp_config(R"(
+routes:
+  - name: users
+    match: {prefix: /api/users}
+    upstreams: [http://users-service:9000]
+)"));
+
+    EXPECT_TRUE(config.routes[0].rate_limits.empty());
+    EXPECT_EQ(config.rate_limiting.api_key_header, "X-API-Key");
+}
+
+TEST(YamlLoaderTest, ReportsRateLimitWithoutKey) {
+    const std::string error = load_error(R"(
+routes:
+  - name: users
+    match: {prefix: /api/users}
+    upstreams: [http://users-service:9000]
+    rate_limits:
+      - rate: 10
+        burst: 20
+)");
+
+    EXPECT_NE(
+        error.find("routes[0].rate_limits[0].key: required key is missing"),
+        std::string::npos
+    ) << error;
+}
+
+TEST(YamlLoaderTest, ReportsUnknownRateLimitKey) {
+    const std::string error = load_error(R"(
+routes:
+  - name: users
+    match: {prefix: /api/users}
+    upstreams: [http://users-service:9000]
+    rate_limits:
+      - key: ip
+        rate: 10
+        burst: 20
+)");
+
+    EXPECT_NE(error.find("expected client_ip, api_key or global, got \"ip\""), std::string::npos)
+        << error;
+}
+
+TEST(YamlLoaderTest, ReportsUnknownAlgorithm) {
+    const std::string error = load_error(R"(
+rate_limiting:
+  algorithm: sliding_window
+routes: []
+)");
+
+    EXPECT_NE(error.find("rate_limiting.algorithm: expected token_bucket"), std::string::npos)
+        << error;
+}
+
 } // namespace
 
 } // namespace gateway::config

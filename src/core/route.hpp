@@ -5,6 +5,7 @@
 #include <string_view>
 #include <vector>
 
+#include "core/rate_limiting/rate_limit.hpp"
 #include "core/upstream.hpp"
 
 namespace gateway::core {
@@ -20,6 +21,8 @@ struct Route {
     std::vector<Upstream> upstreams; // here will be list, when we will implement round-robin
 
     UpstreamTimeouts timeouts{};
+
+    std::vector<RateLimit> rate_limits{};
 
     // Empty list (methods) - all methods are allowed
     bool allows_method(std::string_view method) const {

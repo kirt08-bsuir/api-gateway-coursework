@@ -11,8 +11,10 @@
 #include <vector>
 
 #include "config/yaml_loader.hpp"
+#include "core/clock.hpp"
 #include "core/config.hpp"
 #include "core/config_validator.hpp"
+#include "core/rate_limiting/rate_limiter.hpp"
 #include "core/router.hpp"
 #include "net/http_server.hpp"
 #include "net/upstream_client.hpp"
@@ -57,8 +59,19 @@ int main(int argc, char *argv[]) {
     const gateway::core::Router router(std::move(config.routes));
     gateway::net::UpstreamClient upstream_client;
 
+    const gateway::core::SystemClock clock;
+    gateway::core::RateLimiter rate_limiter(config.rate_limiting.algorithm, clock);
+
     const asio::ip::tcp::endpoint listen_endpoint{listen_address, config.server.listen.port};
-    gateway::net::HttpServer server(ioc, listen_endpoint, config.server, upstream_client, router);
+    gateway::net::HttpServer server(
+        ioc,
+        listen_endpoint,
+        config.server,
+        upstream_client,
+        router,
+        rate_limiter,
+        config.rate_limiting.api_key_header
+    );
     server.start();
 
     asio::signal_set signals(ioc, SIGINT, SIGTERM);

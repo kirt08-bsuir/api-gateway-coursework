@@ -9,6 +9,7 @@ struct RequestInfo {
     std::string path;
     std::string query;
     std::string client_ip;
+    std::string api_key{};
 };
 
 } // namespace gateway::core

@@ -2,9 +2,11 @@
 
 #include <chrono>
 #include <cstddef>
+#include <string>
 #include <vector>
 
 #include "core/address.hpp"
+#include "core/rate_limiting/algorithm.hpp"
 #include "core/route.hpp"
 
 namespace gateway::core {
@@ -22,8 +24,14 @@ struct ServerConfig {
     std::chrono::milliseconds write_timeout{30000};
 };
 
+struct RateLimitingConfig {
+    RateLimitAlgorithmKind algorithm = RateLimitAlgorithmKind::TokenBucket;
+    std::string api_key_header = "X-API-Key";
+};
+
 struct Config {
     ServerConfig server{};
+    RateLimitingConfig rate_limiting{};
     std::vector<Route> routes{};
 };
 

@@ -8,6 +8,10 @@ server:
     body_read_timeout_ms: 30000
     write_timeout_ms: 30000
 
+rate_limiting:
+    algorithm: token_bucket
+    api_key_header: X-API-Key
+
 routes:
     - name: fastapi
       match:
@@ -15,8 +19,15 @@ routes:
         methods: [GET]
       strip_prefix: /api/fastapi
       upstreams:
-        - http://127.0.0.1:9000/
+        - http://127.0.0.1:9000
       timeout_ms: 3000
+      rate_limits:
+        - key: client_ip
+          rate: 0.5
+          burst: 3
+        - key: global
+          rate: 100
+          burst: 200
 
     - name: fastapi-echo
       match:
@@ -25,3 +36,7 @@ routes:
       strip_prefix: /api/fastapi
       upstreams:
         - http://127.0.0.1:9000
+      rate_limits:
+        - key: api_key
+          rate: 0.5
+          burst: 2
