@@ -8,7 +8,9 @@
         "boost-beast",
         "boost-uuid",
         "gtest",
-        "yaml-cpp"
+        "yaml-cpp",
+        "spdlog",
+        "nlohmann-json"
     ],
     "builtin-baseline": "4702e381dbbd9b54d3f7e1eb565cd8981c1814cd"
 }

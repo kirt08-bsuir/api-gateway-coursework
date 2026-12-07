@@ -16,6 +16,8 @@ find_package(fmt CONFIG REQUIRED)
 find_package(Boost CONFIG REQUIRED COMPONENTS asio beast uuid)
 find_package(GTest CONFIG REQUIRED)
 find_package(yaml-cpp CONFIG REQUIRED)
+find_package(spdlog CONFIG REQUIRED)
+find_package(nlohmann_json CONFIG REQUIRED)
 
 add_library(gateway_core STATIC
     src/core/router.cpp
@@ -45,9 +47,19 @@ add_executable(gateway
     src/net/upstream_client.cpp
     src/net/proxy_headers.cpp
     src/net/connection_pool.cpp
+    src/net/access_log.cpp
 )
 target_compile_definitions(gateway PRIVATE BOOST_ASIO_NO_DEPRECATED)
-target_link_libraries(gateway PRIVATE gateway_core gateway_config fmt::fmt Boost::asio Boost::beast Boost::uuid)
+target_link_libraries(gateway PRIVATE
+    gateway_core
+    gateway_config
+    fmt::fmt
+    spdlog::spdlog
+    nlohmann_json::nlohmann_json
+    Boost::asio
+    Boost::beast
+    Boost::uuid
+)
 
 enable_testing()
 
