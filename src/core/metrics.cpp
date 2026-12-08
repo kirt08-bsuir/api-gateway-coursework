@@ -1,6 +1,7 @@
 #include "core/metrics.hpp"
 
 #include <format>
+#include <mutex>
 
 namespace gateway::core {
 
@@ -19,6 +20,8 @@ void Metrics::record(
 ) {
     const double seconds = duration.count();
 
+    const std::lock_guard lock(mutex_);
+
     Series &series = series_[{route.empty() ? "none" : route, status}];
 
     series.count++;
@@ -32,6 +35,8 @@ void Metrics::record(
 }
 
 std::string Metrics::render(std::size_t active_connections) const {
+    const std::lock_guard lock(mutex_);
+
     std::string out;
 
     out += "# TYPE gateway_active_connections gauge\n";

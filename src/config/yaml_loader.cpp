@@ -340,6 +340,7 @@ core::ServerConfig parse_server(const YAML::Node &node) {
         "server",
         {
             "listen",
+            "threads",
             "max_connections",
             "max_header_bytes",
             "max_body_bytes",
@@ -351,6 +352,8 @@ core::ServerConfig parse_server(const YAML::Node &node) {
     );
 
     server.listen = optional_host_port(node, "server", "listen", server.listen);
+
+    server.threads = optional_size(node, "server", "threads", server.threads);
 
     server.max_connections =
         optional_size(node, "server", "max_connections", server.max_connections);

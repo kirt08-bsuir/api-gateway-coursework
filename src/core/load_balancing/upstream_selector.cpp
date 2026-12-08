@@ -1,6 +1,7 @@
 #include "core/load_balancing/upstream_selector.hpp"
 
 #include <cstddef>
+#include <mutex>
 
 namespace gateway::core {
 
@@ -9,6 +10,8 @@ UpstreamSelector::UpstreamSelector(LoadBalancerFactory create_balancer)
 
 std::vector<const Upstream *> UpstreamSelector::order(const Route &route) {
     const std::size_t count = route.upstreams.size();
+
+    const std::lock_guard lock(mutex_);
 
     auto [it, inserted] = balancers_.try_emplace(route.name);
     if (inserted) {

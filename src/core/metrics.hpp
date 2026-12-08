@@ -5,6 +5,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <map>
+#include <mutex>
 #include <string>
 #include <utility>
 
@@ -38,6 +39,9 @@ private:
         double total_seconds = 0;
         std::array<std::uint64_t, bounds_.size()> buckets{};
     };
+
+    // mutable allow to change mutex inside const method
+    mutable std::mutex mutex_;
 
     // key: <route, status>
     // value: <count, total_seconds, buckets[...]>

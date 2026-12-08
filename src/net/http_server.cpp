@@ -1,5 +1,6 @@
 #include "net/http_server.hpp"
 
+#include <atomic>
 #include <boost/asio/as_tuple.hpp>
 #include <boost/asio/awaitable.hpp>
 #include <boost/asio/co_spawn.hpp>
@@ -16,6 +17,7 @@
 #include <spdlog/spdlog.h>
 #include <string>
 #include <string_view>
+#include <sys/socket.h>
 #include <utility>
 #include <vector>
 
@@ -48,7 +50,7 @@ constexpr std::size_t first_read_size = 4096;
 
 class ConnectionSlot {
 public:
-    explicit ConnectionSlot(std::size_t &active) : active_(&active) { ++*active_; }
+    explicit ConnectionSlot(std::atomic<std::size_t> &active) : active_(&active) { ++*active_; }
 
     ConnectionSlot(ConnectionSlot &&other) noexcept
         : active_(std::exchange(other.active_, nullptr)) {}
@@ -64,7 +66,7 @@ public:
     }
 
 private:
-    std::size_t *active_;
+    std::atomic<std::size_t> *active_;
 };
 
 void log_exception(std::exception_ptr error) {
@@ -431,6 +433,19 @@ asio::awaitable<void> run_session(
     spdlog::debug("[{}] disconnected", client);
 }
 
+// SO_REUSEPORT: every thread has its own acceptor on the same port
+using ReusePort = asio::detail::socket_option::boolean<SOL_SOCKET, SO_REUSEPORT>;
+
+tcp::acceptor make_acceptor(asio::io_context &ioc, const tcp::endpoint &endpoint) {
+    tcp::acceptor acceptor(ioc);
+    acceptor.open(endpoint.protocol()); // requests a file descriptor from the OS (IPv4 or IPv6)
+    acceptor.set_option(tcp::acceptor::reuse_address(true));
+    acceptor.set_option(ReusePort(true));
+    acceptor.bind(endpoint);
+    acceptor.listen();
+    return acceptor;
+}
+
 } // namespace
 
 HttpServer::HttpServer(
@@ -442,10 +457,12 @@ HttpServer::HttpServer(
     core::RateLimiter &rate_limiter,
     core::UpstreamSelector &upstream_selector,
     std::string api_key_header,
-    core::Metrics &metrics
+    core::Metrics &metrics,
+    std::atomic<std::size_t> &active_connections
 )
-    : acceptor_(ioc, endpoint), settings_(settings), upstream_client_(upstream_client),
-      router_(router), rate_limiter_(rate_limiter), upstream_selector_(upstream_selector),
+    : acceptor_(make_acceptor(ioc, endpoint)), settings_(settings),
+      active_connections_(active_connections), upstream_client_(upstream_client), router_(router),
+      rate_limiter_(rate_limiter), upstream_selector_(upstream_selector),
       api_key_header_(std::move(api_key_header)), metrics_(metrics) {}
 
 void HttpServer::start() {

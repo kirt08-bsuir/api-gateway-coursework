@@ -12,6 +12,7 @@ namespace gateway::core {
 
 struct ServerConfig {
     HostPort listen{.host = "0.0.0.0", .port = 8000};
+    std::size_t threads = 1;
 
     std::size_t max_connections = 10000;
     std::size_t max_header_bytes = 16 * 1024;

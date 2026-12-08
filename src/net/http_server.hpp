@@ -1,5 +1,6 @@
 #pragma once
 
+#include <atomic>
 #include <boost/asio/awaitable.hpp>
 #include <boost/asio/io_context.hpp>
 #include <boost/asio/ip/tcp.hpp>
@@ -25,12 +26,11 @@ public:
         core::RateLimiter &rate_limiter,
         core::UpstreamSelector &upstream_selector,
         std::string api_key_header,
-        core::Metrics &metrics
+        core::Metrics &metrics,
+        std::atomic<std::size_t> &active_connections
     );
 
     void start();
-
-    std::size_t active_connections() const { return active_connections_; }
 
 private:
     boost::asio::awaitable<void> accept_loop();
@@ -38,7 +38,7 @@ private:
     boost::asio::ip::tcp::acceptor acceptor_;
 
     const core::ServerConfig settings_;
-    std::size_t active_connections_ = 0;
+    std::atomic<std::size_t> &active_connections_;
 
     UpstreamClient &upstream_client_;
 
