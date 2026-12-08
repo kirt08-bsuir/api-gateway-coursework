@@ -149,6 +149,28 @@ std::chrono::milliseconds optional_milliseconds(
     return std::chrono::milliseconds(value);
 }
 
+core::HostPort optional_host_port(
+    const YAML::Node &parent,
+    std::string_view parent_path,
+    std::string_view key,
+    const core::HostPort &default_value
+) {
+    if (!parent[key].IsDefined()) {
+        return default_value;
+    }
+
+    const std::string text = required_string(parent, parent_path, key);
+    const std::optional<core::HostPort> host_port = core::parse_host_port(text);
+    if (!host_port) {
+        fail(
+            parent[key],
+            join_path(parent_path, key),
+            std::format("expected host:port, got \"{}\"", text)
+        );
+    }
+    return *host_port;
+}
+
 template <typename T> constexpr std::string_view default_expected_name() {
     if constexpr (std::is_unsigned_v<T>) {
         return "a non-negative integer";
@@ -328,18 +350,7 @@ core::ServerConfig parse_server(const YAML::Node &node) {
         }
     );
 
-    if (node["listen"].IsDefined()) {
-        const std::string listen = required_string(node, "server", "listen");
-        const std::optional<core::HostPort> host_port = core::parse_host_port(listen);
-        if (!host_port) {
-            fail(
-                node["listen"],
-                "server.listen",
-                std::format("expected host:port, got \"{}\"", listen)
-            );
-        }
-        server.listen = *host_port;
-    }
+    server.listen = optional_host_port(node, "server", "listen", server.listen);
 
     server.max_connections =
         optional_size(node, "server", "max_connections", server.max_connections);
@@ -420,6 +431,22 @@ core::UpstreamPoolConfig parse_upstream_pool(const YAML::Node &node) {
     return pool;
 }
 
+core::MonitoringConfig parse_monitoring(const YAML::Node &node) {
+    core::MonitoringConfig monitoring;
+    if (!node.IsDefined() || node.IsNull()) {
+        return monitoring;
+    }
+
+    if (!node.IsMap()) {
+        fail(node, "monitoring", "expected a mapping");
+    }
+    check_keys(node, "monitoring", {"listen"});
+
+    monitoring.listen = optional_host_port(node, "monitoring", "listen", monitoring.listen);
+
+    return monitoring;
+}
+
 core::Config parse_config(const YAML::Node &root) {
     if (!root.IsMap()) {
         fail(root, "config", "expected a mapping with keys 'server' and 'routes'");
@@ -427,7 +454,7 @@ core::Config parse_config(const YAML::Node &root) {
     check_keys(
         root,
         "config",
-        {"server", "rate_limiting", "load_balancing", "upstream_pool", "routes"}
+        {"server", "rate_limiting", "load_balancing", "upstream_pool", "monitoring", "routes"}
     );
 
     core::Config config;
@@ -435,6 +462,7 @@ core::Config parse_config(const YAML::Node &root) {
     config.rate_limiting = parse_rate_limiting(root["rate_limiting"]);
     config.load_balancing = parse_load_balancing(root["load_balancing"]);
     config.upstream_pool = parse_upstream_pool(root["upstream_pool"]);
+    config.monitoring = parse_monitoring(root["monitoring"]);
 
     const YAML::Node routes = required_node(root, "config", "routes");
     if (!routes.IsSequence()) {

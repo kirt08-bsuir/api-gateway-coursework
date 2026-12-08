@@ -157,6 +157,12 @@ TEST(ConfigValidatorTest, AllowsSeveralUpstreams) {
     EXPECT_TRUE(validate_config(Config{.routes = {route}}).empty());
 }
 
+TEST(ConfigValidatorTest, RejectsQuotesInRouteName) {
+    const Config config{.routes = {valid_route("us\"ers", "/api/users")}};
+
+    EXPECT_TRUE(has_error(validate_config(config), "name may contain only"));
+}
+
 } // namespace
 
 } // namespace gateway::core

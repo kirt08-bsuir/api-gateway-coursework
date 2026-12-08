@@ -29,6 +29,7 @@ add_library(gateway_core STATIC
     src/core/rate_limiting/rate_limiter.cpp
     src/core/load_balancing/algorithm_factory.cpp
     src/core/load_balancing/upstream_selector.cpp
+    src/core/metrics.cpp
 )
 
 target_include_directories(gateway_core PUBLIC src)
@@ -48,6 +49,7 @@ add_executable(gateway
     src/net/proxy_headers.cpp
     src/net/connection_pool.cpp
     src/net/access_log.cpp
+    src/net/monitoring_server.cpp
 )
 target_compile_definitions(gateway PRIVATE BOOST_ASIO_NO_DEPRECATED)
 target_link_libraries(gateway PRIVATE
@@ -71,6 +73,7 @@ add_executable(core_tests
     tests/core/token_bucket_test.cpp
     tests/core/rate_limiter_test.cpp
     tests/core/upstream_selector_test.cpp
+    tests/core/metrics_test.cpp
 )
 
 target_link_libraries(core_tests PRIVATE gateway_core GTest::gtest_main)
