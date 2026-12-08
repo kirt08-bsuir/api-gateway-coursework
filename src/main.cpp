@@ -1,3 +1,4 @@
+#include <atomic>
 #include <boost/asio/io_context.hpp>
 #include <boost/asio/ip/address.hpp>
 #include <boost/asio/signal_set.hpp>
@@ -6,10 +7,12 @@
 #include <cstdio>
 #include <cstdlib>
 #include <fmt/core.h>
+#include <memory>
 #include <optional>
 #include <spdlog/spdlog.h>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -49,6 +52,36 @@ std::optional<tcp::endpoint> make_endpoint(
     return tcp::endpoint{address, listen.port};
 }
 
+// one event loop = one thread, with its own acceptor and connection pool
+struct Worker {
+    asio::io_context ioc{1};
+    gateway::net::UpstreamClient upstream_client;
+    gateway::net::HttpServer server;
+
+    Worker(
+        const gateway::core::Config &config,
+        const tcp::endpoint &endpoint,
+        const gateway::core::Router &router,
+        gateway::core::RateLimiter &rate_limiter,
+        gateway::core::UpstreamSelector &upstream_selector,
+        gateway::core::Metrics &metrics,
+        std::atomic<std::size_t> &active_connections
+    )
+        : upstream_client(config.upstream_pool.idle_timeout),
+          server(
+              ioc,
+              endpoint,
+              config.server,
+              upstream_client,
+              router,
+              rate_limiter,
+              upstream_selector,
+              config.rate_limiting.api_key_header,
+              metrics,
+              active_connections
+          ) {}
+};
+
 } // namespace
 
 int main(int argc, char *argv[]) {
@@ -82,11 +115,7 @@ int main(int argc, char *argv[]) {
         return EXIT_FAILURE;
     }
 
-    asio::io_context ioc; // event loop
-
     const gateway::core::Router router(std::move(config.routes));
-    gateway::net::UpstreamClient upstream_client(config.upstream_pool.idle_timeout);
-
     const gateway::core::SystemClock clock;
 
     gateway::core::RateLimiter rate_limiter(
@@ -100,28 +129,42 @@ int main(int argc, char *argv[]) {
 
     gateway::core::Metrics metrics;
 
-    gateway::net::HttpServer server(
-        ioc,
-        *listen_endpoint,
-        config.server,
-        upstream_client,
-        router,
-        rate_limiter,
-        upstream_selector,
-        config.rate_limiting.api_key_header,
-        metrics
-    );
-    server.start();
+    std::atomic<std::size_t> active_connections = 0;
 
-    gateway::net::MonitoringServer monitoring_server(ioc, *monitoring_endpoint, metrics, server);
+    std::vector<std::unique_ptr<Worker>> workers;
+    for (std::size_t i = 0; i < config.server.threads; ++i) {
+        workers.push_back(std::make_unique<Worker>(
+            config,
+            *listen_endpoint,
+            router,
+            rate_limiter,
+            upstream_selector,
+            metrics,
+            active_connections
+        ));
+        workers.back()->server.start();
+    }
+
+    asio::io_context &main_ioc = workers.front()->ioc;
+
+    gateway::net::MonitoringServer
+        monitoring_server(main_ioc, *monitoring_endpoint, metrics, active_connections);
     monitoring_server.start();
 
-    asio::signal_set signals(ioc, SIGINT, SIGTERM);
-    signals.async_wait([&ioc](const boost::system::error_code &, int sig) {
+    asio::signal_set signals(main_ioc, SIGINT, SIGTERM);
+    signals.async_wait([&workers](const boost::system::error_code &, int sig) {
         spdlog::info("signal {}, stopping", sig);
-        ioc.stop();
+        for (const auto &worker : workers) {
+            worker->ioc.stop();
+        }
     });
 
-    ioc.run();
+    std::vector<std::jthread> threads;
+    for (std::size_t i = 1; i < workers.size(); ++i) {
+        threads.emplace_back([&worker = *workers[i]] { worker.ioc.run(); });
+    }
+    main_ioc.run();
+    threads.clear();
+
     return EXIT_SUCCESS;
 }

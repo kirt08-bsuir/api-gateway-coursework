@@ -1,6 +1,7 @@
 #pragma once
 
 #include <memory>
+#include <mutex>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -23,6 +24,7 @@ public:
 
 private:
     LoadBalancerFactory create_balancer_;
+    std::mutex mutex_;
     std::unordered_map<std::string, std::unique_ptr<LoadBalancer>> balancers_;
 };
 

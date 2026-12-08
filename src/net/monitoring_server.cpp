@@ -1,5 +1,6 @@
 #include "net/monitoring_server.hpp"
 
+#include <atomic>
 #include <boost/asio/as_tuple.hpp>
 #include <boost/asio/co_spawn.hpp>
 #include <boost/asio/detached.hpp>
@@ -7,6 +8,7 @@
 #include <boost/beast/core.hpp>
 #include <boost/beast/http.hpp>
 #include <chrono>
+#include <cstddef>
 #include <spdlog/spdlog.h>
 #include <utility>
 
@@ -29,9 +31,9 @@ MonitoringServer::MonitoringServer(
     asio::io_context &ioc,
     const tcp::endpoint &endpoint,
     const core::Metrics &metrics,
-    const HttpServer &http_server
+    const std::atomic<std::size_t> &active_connections
 )
-    : acceptor_(ioc, endpoint), metrics_(metrics), http_server_(http_server) {}
+    : acceptor_(ioc, endpoint), metrics_(metrics), active_connections_(active_connections) {}
 
 void MonitoringServer::start() {
     spdlog::info(
@@ -80,7 +82,7 @@ asio::awaitable<void> MonitoringServer::handle(beast::tcp_stream stream) {
     if (req.target() == "/health") {
         res.body() = "ok\n";
     } else if (req.target() == "/metrics") {
-        res.body() = metrics_.render(http_server_.active_connections());
+        res.body() = metrics_.render(active_connections_);
     } else {
         res.result(http::status::not_found);
         res.body() = "404 Not Found\n";

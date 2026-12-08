@@ -1,12 +1,13 @@
 #pragma once
 
+#include <atomic>
 #include <boost/asio/awaitable.hpp>
 #include <boost/asio/io_context.hpp>
 #include <boost/asio/ip/tcp.hpp>
 #include <boost/beast/core/tcp_stream.hpp>
+#include <cstddef>
 
 #include "core/metrics.hpp"
-#include "net/http_server.hpp"
 
 namespace gateway::net {
 
@@ -16,7 +17,7 @@ public:
         boost::asio::io_context &ioc,
         const boost::asio::ip::tcp::endpoint &endpoint,
         const core::Metrics &metrics,
-        const HttpServer &http_server
+        const std::atomic<std::size_t> &active_connections
     );
 
     void start();
@@ -27,7 +28,7 @@ private:
 
     boost::asio::ip::tcp::acceptor acceptor_;
     const core::Metrics &metrics_;
-    const HttpServer &http_server_;
+    const std::atomic<std::size_t> &active_connections_;
 };
 
 } // namespace gateway::net

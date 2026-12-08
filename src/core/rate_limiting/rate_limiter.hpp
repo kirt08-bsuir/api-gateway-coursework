@@ -3,6 +3,7 @@
 #include <chrono>
 #include <cstddef>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -45,6 +46,7 @@ private:
 
     RateLimitAlgorithmFactory create_algorithm_;
     const Clock &clock_;
+    std::mutex mutex_;
     std::unordered_map<std::string, std::unique_ptr<RateLimitAlgorithm>> buckets_;
 };
 

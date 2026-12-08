@@ -1,6 +1,7 @@
 #include "core/rate_limiting/rate_limiter.hpp"
 
 #include <format>
+#include <mutex>
 #include <vector>
 
 #include "core/rate_limiting/algorithm_factory.hpp"
@@ -50,6 +51,8 @@ std::optional<RateLimitResult> RateLimiter::check(const Route &route, const Requ
     if (route.rate_limits.empty()) {
         return std::nullopt;
     }
+
+    const std::lock_guard lock(mutex_);
 
     const Clock::time_point now = clock_.now();
 

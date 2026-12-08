@@ -52,6 +52,8 @@ void validate_server(const ServerConfig &server, std::vector<std::string> &error
         }
     };
 
+    require(server.threads > 0, "threads", "must be greater than 0");
+
     require(server.max_connections > 0, "max_connections", "must be greater than 0");
     require(
         server.max_header_bytes >= min_headers_bytes &&
