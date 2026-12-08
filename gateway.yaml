@@ -18,6 +18,9 @@ load_balancing:
 upstream_pool:
     idle_timeout_ms: 4000
 
+monitoring:
+    listen: 0.0.0.0:9090
+
 routes:
     - name: fastapi
       match:

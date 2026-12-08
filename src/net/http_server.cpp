@@ -21,6 +21,7 @@
 
 #include "core/config.hpp"
 #include "core/load_balancing/upstream_selector.hpp"
+#include "core/metrics.hpp"
 #include "core/rate_limiting/rate_limiter.hpp"
 #include "core/router.hpp"
 #include "net/access_log.hpp"
@@ -156,9 +157,10 @@ std::optional<http::status> status_for_read_error(const beast::error_code &ec) {
     return std::nullopt;
 }
 
-void finish_request(AccessRecord &record) {
+void finish_request(AccessRecord &record, core::Metrics &metrics) {
     record.duration = std::chrono::steady_clock::now() - record.started;
     write_access_log(record);
+    metrics.record(record.route, record.status, record.duration);
 }
 
 // Sends an error response when reading the client request fails.
@@ -169,6 +171,7 @@ asio::awaitable<void> reject_request(
     const beast::error_code &read_ec,
     const Request &partial,
     AccessRecord &record,
+    core::Metrics &metrics,
     const core::ServerConfig &settings
 ) {
     if (record.request_id.empty()) {
@@ -178,7 +181,7 @@ asio::awaitable<void> reject_request(
     // the stream is already closed by the timer, there is nobody to answer
     if (read_ec == beast::error::timeout) {
         record.status = 408;
-        finish_request(record);
+        finish_request(record, metrics);
         co_return;
     }
 
@@ -202,7 +205,7 @@ asio::awaitable<void> reject_request(
     co_await http::async_write(stream, res, use_tuple);
 
     record.status = res.result_int();
-    finish_request(record);
+    finish_request(record, metrics);
 }
 
 bool expects_continue(const Request &header) {
@@ -286,6 +289,7 @@ asio::awaitable<void> run_session(
     core::RateLimiter &rate_limiter,
     core::UpstreamSelector &upstream_selector,
     const std::string &api_key_header,
+    core::Metrics &metrics,
     const core::ServerConfig &settings
 ) {
     beast::error_code ec;
@@ -324,7 +328,7 @@ asio::awaitable<void> run_session(
             co_await http::async_read_header(stream, buffer, parser, use_tuple);
 
         if (header_ec) {
-            co_await reject_request(stream, header_ec, parser.get(), record, settings);
+            co_await reject_request(stream, header_ec, parser.get(), record, metrics, settings);
             break;
         }
 
@@ -382,7 +386,7 @@ asio::awaitable<void> run_session(
             auto [body_ec, body_bytes] =
                 co_await http::async_read(stream, buffer, parser, use_tuple);
             if (body_ec) {
-                co_await reject_request(stream, body_ec, parser.get(), record, settings);
+                co_await reject_request(stream, body_ec, parser.get(), record, metrics, settings);
                 break;
             }
 
@@ -412,7 +416,7 @@ asio::awaitable<void> run_session(
         auto [write_ec, written] = co_await http::async_write(stream, res, use_tuple);
 
         record.status = res.result_int();
-        finish_request(record);
+        finish_request(record, metrics);
 
         if (write_ec) {
             spdlog::debug("[{}] write error: {}", client, write_ec.message());
@@ -437,11 +441,12 @@ HttpServer::HttpServer(
     const core::Router &router,
     core::RateLimiter &rate_limiter,
     core::UpstreamSelector &upstream_selector,
-    std::string api_key_header
+    std::string api_key_header,
+    core::Metrics &metrics
 )
     : acceptor_(ioc, endpoint), settings_(settings), upstream_client_(upstream_client),
       router_(router), rate_limiter_(rate_limiter), upstream_selector_(upstream_selector),
-      api_key_header_(std::move(api_key_header)) {}
+      api_key_header_(std::move(api_key_header)), metrics_(metrics) {}
 
 void HttpServer::start() {
     spdlog::info(
@@ -484,6 +489,7 @@ asio::awaitable<void> HttpServer::accept_loop() {
                 rate_limiter_,
                 upstream_selector_,
                 api_key_header_,
+                metrics_,
                 settings_
             ),
             log_exception

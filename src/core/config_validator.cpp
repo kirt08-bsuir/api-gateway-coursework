@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cctype>
 #include <chrono>
 #include <cstddef>
 #include <format>
@@ -30,6 +31,12 @@ constexpr std::array<std::string_view, 7> known_methods{
 
 bool is_valid_path_prefix(std::string_view prefix) {
     return prefix.starts_with('/') && (prefix == "/" || !prefix.ends_with('/'));
+}
+
+bool is_valid_route_name(std::string_view route_name) {
+    return std::ranges::all_of(route_name, [](unsigned char c) {
+        return std::isalnum(c) || c == '-' || c == '_';
+    });
 }
 
 constexpr std::size_t min_headers_bytes = 1024;
@@ -129,6 +136,8 @@ void validate_route(
 
     if (route.name.empty()) {
         error("name must not be empty");
+    } else if (!is_valid_route_name(route.name)) {
+        error("name may contain only latin letters, digits, '-' and '_'");
     } else if (!names.insert(route.name).second) {
         error("duplicate route name");
     }

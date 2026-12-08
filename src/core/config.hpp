@@ -6,7 +6,6 @@
 #include <vector>
 
 #include "core/address.hpp"
-#include "core/rate_limiting/algorithm.hpp"
 #include "core/route.hpp"
 
 namespace gateway::core {
@@ -37,11 +36,16 @@ struct UpstreamPoolConfig {
     std::chrono::milliseconds idle_timeout{4000};
 };
 
+struct MonitoringConfig {
+    HostPort listen{.host = "0.0.0.0", .port = 9090};
+};
+
 struct Config {
     ServerConfig server{};
     RateLimitingConfig rate_limiting{};
     LoadBalancingConfig load_balancing{};
     UpstreamPoolConfig upstream_pool{};
+    MonitoringConfig monitoring{};
     std::vector<Route> routes{};
 };
 

@@ -6,25 +6,50 @@
 #include <cstdio>
 #include <cstdlib>
 #include <fmt/core.h>
+#include <optional>
 #include <spdlog/spdlog.h>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
 #include "config/yaml_loader.hpp"
+#include "core/address.hpp"
 #include "core/clock.hpp"
 #include "core/config.hpp"
 #include "core/config_validator.hpp"
 #include "core/load_balancing/algorithm_factory.hpp"
 #include "core/load_balancing/upstream_selector.hpp"
+#include "core/metrics.hpp"
 #include "core/rate_limiting/algorithm_factory.hpp"
 #include "core/rate_limiting/rate_limiter.hpp"
 #include "core/router.hpp"
 #include "net/access_log.hpp"
 #include "net/http_server.hpp"
+#include "net/monitoring_server.hpp"
 #include "net/upstream_client.hpp"
 
 namespace asio = boost::asio;
+using tcp = asio::ip::tcp;
+
+namespace {
+
+std::optional<tcp::endpoint> make_endpoint(
+    const gateway::core::HostPort &listen,
+    std::string_view key
+) {
+    boost::system::error_code ec;
+    const asio::ip::address address = asio::ip::make_address(listen.host, ec);
+
+    if (ec) {
+        fmt::print(stderr, "config {}: \"{}\" is not an IP address\n", key, listen.host);
+        return std::nullopt;
+    }
+
+    return tcp::endpoint{address, listen.port};
+}
+
+} // namespace
 
 int main(int argc, char *argv[]) {
     const std::string config_path = argc > 1 ? argv[1] : "gateway.yaml";
@@ -48,16 +73,12 @@ int main(int argc, char *argv[]) {
         return EXIT_FAILURE;
     }
 
-    boost::system::error_code ec;
-    const asio::ip::address listen_address = asio::ip::make_address(config.server.listen.host, ec);
+    const std::optional<tcp::endpoint> listen_endpoint =
+        make_endpoint(config.server.listen, "server.listen");
+    const std::optional<tcp::endpoint> monitoring_endpoint =
+        make_endpoint(config.monitoring.listen, "monitoring.listen");
 
-    if (ec) {
-        fmt::print(
-            stderr,
-            "config {}: server.listen: \"{}\" is not an IP address\n",
-            config_path,
-            config.server.listen.host
-        );
+    if (!listen_endpoint || !monitoring_endpoint) {
         return EXIT_FAILURE;
     }
 
@@ -77,18 +98,23 @@ int main(int argc, char *argv[]) {
         gateway::core::find_load_balancer(config.load_balancing.algorithm)
     );
 
-    const asio::ip::tcp::endpoint listen_endpoint{listen_address, config.server.listen.port};
+    gateway::core::Metrics metrics;
+
     gateway::net::HttpServer server(
         ioc,
-        listen_endpoint,
+        *listen_endpoint,
         config.server,
         upstream_client,
         router,
         rate_limiter,
         upstream_selector,
-        config.rate_limiting.api_key_header
+        config.rate_limiting.api_key_header,
+        metrics
     );
     server.start();
+
+    gateway::net::MonitoringServer monitoring_server(ioc, *monitoring_endpoint, metrics, server);
+    monitoring_server.start();
 
     asio::signal_set signals(ioc, SIGINT, SIGTERM);
     signals.async_wait([&ioc](const boost::system::error_code &, int sig) {
