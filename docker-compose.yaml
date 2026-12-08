@@ -1,12 +1,71 @@
 services:
-  fastapi:
-    build: ./services/fastapi
-    environment:
-      SERVICE_NAME: fastapi
+  gateway:
+    build: .
+    container_name: gateway
+    dns:
+      - 127.0.0.1
     ports:
-      - "9000:8000"
+      - "8000:8000"
+    volumes:
+      - ./docker/gateway.yaml:/etc/gateway/gateway.yaml:ro
+    healthcheck:
+      test: ["CMD", "curl", "-fs", "http://127.0.0.1:9090/health"]
+      interval: 5s
+      timeout: 2s
+      retries: 3
+      start_period: 10s
+    restart: unless-stopped
+    networks:
+      - course_work_api_gateway
+
+  fastapi-1:
+    build: ./services/fastapi
+    container_name: fastapi-1
+    environment:
+      SERVICE_NAME: fastapi-1
+    ports:
+      - "127.0.0.1:9000:8000"
+    networks:
+      - course_work_api_gateway
+
+  fastapi-2:
+    build: ./services/fastapi
+    container_name: fastapi-2
+    environment:
+      SERVICE_NAME: fastapi-2
+    ports:
+      - "127.0.0.1:9001:8000"
+    networks:
+      - course_work_api_gateway
+
+  prometheus:
+    image: prom/prometheus:v3.16.0
+    ports:
+      - "127.0.0.1:9091:9090"
+    volumes:
+      - ./docker/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus-data:/prometheus
+    networks:
+      - course_work_api_gateway
+
+  grafana:
+    image: grafana/grafana:13.3.0
+    ports:
+      - "127.0.0.1:3000:3000"
+    environment:
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Admin
+    volumes:
+      - ./docker/grafana-datasource.yml:/etc/grafana/provisioning/datasources/prometheus.yml:ro
+      - ./docker/grafana-dashboards.yml:/etc/grafana/provisioning/dashboards/gateway.yml:ro
+      - ./docker/dashboards:/etc/grafana/dashboards:ro
+      - grafana-data:/var/lib/grafana
     networks:
       - course_work_api_gateway
 
 networks:
   course_work_api_gateway: {}
+
+volumes:
+  prometheus-data: {}
+  grafana-data: {}
