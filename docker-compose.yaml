@@ -38,6 +38,26 @@ services:
     networks:
       - course_work_api_gateway
 
+  go-1:
+    build: ./services/go
+    container_name: go-1
+    environment:
+      SERVICE_NAME: go-1
+    ports:
+      - "127.0.0.1:9002:8000"
+    networks:
+      - course_work_api_gateway
+
+  go-2:
+    build: ./services/go
+    container_name: go-2
+    environment:
+      SERVICE_NAME: go-2
+    ports:
+      - "127.0.0.1:9003:8000"
+    networks:
+      - course_work_api_gateway
+
   prometheus:
     image: prom/prometheus:v3.16.0
     ports:

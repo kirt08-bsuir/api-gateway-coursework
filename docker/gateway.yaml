@@ -36,3 +36,27 @@ routes:
         - key: client_ip
           rate: 50
           burst: 100
+
+    - name: go
+      match:
+          prefix: /api/go
+          methods: [GET]
+      strip_prefix: /api/go
+      upstreams:
+          - http://go-1:8000
+          - http://go-2:8000
+      timeout_ms: 3000
+
+    - name: go-limited
+      match:
+          prefix: /api/go-limited
+          methods: [GET]
+      strip_prefix: /api/go-limited
+      upstreams:
+          - http://go-1:8000
+          - http://go-2:8000
+      timeout_ms: 3000
+      rate_limits:
+          - key: client_ip
+            rate: 100
+            burst: 100
