@@ -4,8 +4,14 @@ services:
     container_name: gateway
     dns:
       - 127.0.0.1
+    ulimits:
+      nofile:
+        soft: 65536
+        hard: 65536
     ports:
       - "8000:8000"
+    environment:
+      SPDLOG_LEVEL: ${GATEWAY_LOG:-info}
     volumes:
       - ./docker/gateway.yaml:/etc/gateway/gateway.yaml:ro
     healthcheck:
@@ -35,6 +41,26 @@ services:
       SERVICE_NAME: fastapi-2
     ports:
       - "127.0.0.1:9001:8000"
+    networks:
+      - course_work_api_gateway
+
+  go-1:
+    build: ./services/go
+    container_name: go-1
+    environment:
+      SERVICE_NAME: go-1
+    ports:
+      - "127.0.0.1:9002:8000"
+    networks:
+      - course_work_api_gateway
+
+  go-2:
+    build: ./services/go
+    container_name: go-2
+    environment:
+      SERVICE_NAME: go-2
+    ports:
+      - "127.0.0.1:9003:8000"
     networks:
       - course_work_api_gateway
 
