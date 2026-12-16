@@ -4,8 +4,14 @@ services:
     container_name: gateway
     dns:
       - 127.0.0.1
+    ulimits:
+      nofile:
+        soft: 65536
+        hard: 65536
     ports:
       - "8000:8000"
+    environment:
+      SPDLOG_LEVEL: ${GATEWAY_LOG:-info}
     volumes:
       - ./docker/gateway.yaml:/etc/gateway/gateway.yaml:ro
     healthcheck:
