@@ -1,0 +1,9 @@
+.git
+.github
+.vscode
+build
+vcpkg_installed
+doc
+report
+services
+docker
