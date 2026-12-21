@@ -15,12 +15,19 @@ RUN git init -q $VCPKG_ROOT \
 
 WORKDIR /app
 
+ARG TARGETARCH
+RUN case "$TARGETARCH" in \
+        amd64) echo x64-linux-release ;; \
+        arm64) echo arm64-linux-release ;; \
+        *) echo "unsupported arch: $TARGETARCH" >&2; exit 1 ;; \
+    esac > /triplet
+
 # dependencies: this layer is rebuilt only when vcpkg.json changes
 # download the release versions of the libraries for Linux
 COPY vcpkg.json ./
 RUN $VCPKG_ROOT/vcpkg install \
-        --triplet x64-linux-release \
-        --host-triplet x64-linux-release \
+        --triplet $(cat /triplet) \
+        --host-triplet $(cat /triplet) \
         --x-install-root=/app/installed
 
 COPY CMakeLists.txt CMakePresets.json ./
@@ -33,8 +40,8 @@ COPY tests ./tests
 RUN cmake --preset release \
         -DVCPKG_MANIFEST_INSTALL=OFF \
         -DVCPKG_INSTALLED_DIR=/app/installed \
-        -DVCPKG_TARGET_TRIPLET=x64-linux-release \
-        -DVCPKG_HOST_TRIPLET=x64-linux-release \
+        -DVCPKG_TARGET_TRIPLET=$(cat /triplet) \
+        -DVCPKG_HOST_TRIPLET=$(cat /triplet) \
     && cmake --build --preset release --target gateway
 
 
