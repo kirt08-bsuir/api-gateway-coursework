@@ -1,6 +1,7 @@
 services:
   gateway:
     build: .
+    image: ${GATEWAY_IMAGE:-api-gateway:local}
     container_name: gateway
     dns:
       - 127.0.0.1
